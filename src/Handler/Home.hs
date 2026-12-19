@@ -10,7 +10,6 @@ import qualified Data.Text as T
 import qualified Data.Text.IO as TIO
 import Import
 import System.Directory (doesFileExist)
-import System.FilePath ((</>))
 import Text.Blaze.Html (preEscapedToHtml)
 
 -- | Serve the compiled Vue 3 + Tailwind CSS v4 SPA shell from static/dist/index.html,
@@ -20,8 +19,8 @@ getHomeR :: Handler Html
 getHomeR = do
     staticDir <- appStaticDir . appSettings <$> getYesod
     let indexPath = staticDir </> "dist" </> "index.html"
-    exists <- liftIO $ doesFileExist indexPath
-    if exists
+    fileExists <- liftIO $ doesFileExist indexPath
+    if fileExists
         then do
             rawHtml <- liftIO $ TIO.readFile indexPath
             let metaTags = mconcat

@@ -7,10 +7,9 @@ module Handler.Api.Stats
 import qualified Data.Text as T
 import qualified Data.Time.Calendar as Cal
 import qualified Data.Time.Format as TimeFmt
-import Database.Persist.Sql (PersistValue (..), Single (..), rawSql)
+import Database.Persist.Sql (Single (..), rawSql)
 import Handler.Api.Types
 import Import
-import Network.HTTP.Types.Status (status400)
 
 getApiStatsCalendarR :: Handler Value
 getApiStatsCalendarR = do
@@ -98,7 +97,7 @@ getApiStatsCalendarR = do
             ]
 
         (busiestDate, busiestCount) = foldl'
-            (\acc@(bestD, bestC) item ->
+            (\acc@(_bestD, bestC) item ->
                 if cdsTotalCreated item > bestC
                     then (Just (cdsDate item), cdsTotalCreated item)
                     else acc

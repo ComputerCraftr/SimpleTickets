@@ -13,7 +13,6 @@ import qualified Data.Text as T
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Handler.Api.Types
 import Import
-import Network.HTTP.Types.Status (status201, status400)
 
 getApiHealthR :: Handler Value
 getApiHealthR = do
@@ -35,13 +34,13 @@ getApiMetaR = do
         tts <- selectList [] [Asc ThreadTypeId]
         us <- selectList [] [Asc UserId]
         cs <- selectList [] [Asc CustomerLastName, Asc CustomerFirstName, Asc CustomerId]
-        cos <- selectList [] [Asc CompanyName, Asc CompanyId]
-        return (ss, ps, ts, srcs, ibs, tts, us, cs, cos)
+        comps <- selectList [] [Asc CompanyName, Asc CompanyId]
+        return (ss, ps, ts, srcs, ibs, tts, us, cs, comps)
 
     returnJson $ object
         [ "statuses"    .= map statusJson statuses
         , "priorities"  .= map priorityJson priorities
-        , "types"       .= map typeJson types
+        , "types"       .= map ticketTypeJson types
         , "sources"     .= map sourceJson sources
         , "inboxes"     .= map inboxJson inboxes
         , "threadTypes" .= map threadTypeJson threadTypes
@@ -128,8 +127,8 @@ priorityJson (Entity k v) = object
     , "color"        .= ticketPriorityColor v
     ]
 
-typeJson :: Entity TicketType -> Value
-typeJson (Entity k v) = object
+ticketTypeJson :: Entity TicketType -> Value
+ticketTypeJson (Entity k v) = object
     [ "id"           .= fromSqlKey k
     , "name"         .= ticketTypeName v
     , "displayOrder" .= ticketTypeDisplayOrder v

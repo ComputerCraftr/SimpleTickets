@@ -88,10 +88,10 @@ Ticket json
     subject Text
     customerId CustomerId Maybe
     inboxId InboxId Maybe
-    priorityId TicketPriorityId Maybe
-    sourceId TicketSourceId Maybe
-    statusId TicketStatusId Maybe
-    typeId TicketTypeId Maybe
+    priorityRef TicketPriorityId Maybe sql=priority_id
+    sourceRef TicketSourceId Maybe sql=source_id
+    statusRef TicketStatusId Maybe sql=status_id
+    typeRef TicketTypeId Maybe sql=type_id
     assignedToId UserId Maybe
     mergedToTicketId TicketId Maybe
     spamScore Int Maybe

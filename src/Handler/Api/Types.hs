@@ -21,7 +21,7 @@ module Handler.Api.Types
     , formatUserName
     ) where
 
-import Data.Aeson ((.!=), (.:), (.:?), withObject)
+import Data.Aeson ((.!=), (.:?), withObject)
 import qualified Data.Text as T
 import Import
 

@@ -1,5 +1,7 @@
+{-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes        #-}
 {-# LANGUAGE RecordWildCards   #-}
 module Handler.Api.Tickets
     ( getApiTicketsR
@@ -14,10 +16,9 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Time.Calendar as Cal
 import qualified Data.Time.Format as TimeFmt
-import Database.Persist.Sql (PersistValue (..), Single (..), fromSqlKey, rawSql, toSqlKey)
+import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Handler.Api.Types
 import Import
-import Network.HTTP.Types.Status (status201, status204, status400, status404)
 
 getApiTicketsR :: Handler Value
 getApiTicketsR = do
@@ -130,10 +131,10 @@ postApiTicketsR = do
             { ticketSubject            = subjectClean
             , ticketCustomerId         = resolvedCustomerId
             , ticketInboxId            = resolvedInboxId
-            , ticketPriorityId         = resolvedPriorityId
-            , ticketSourceId           = resolvedSourceId
-            , ticketStatusId           = resolvedStatusId
-            , ticketTypeId             = resolvedTypeId
+            , ticketPriorityRef        = resolvedPriorityId
+            , ticketSourceRef          = resolvedSourceId
+            , ticketStatusRef          = resolvedStatusId
+            , ticketTypeRef            = resolvedTypeId
             , ticketAssignedToId       = toSqlKey <$> ctrAssignedToId req
             , ticketMergedToTicketId   = Nothing
             , ticketSpamScore          = Nothing
@@ -189,10 +190,10 @@ patchApiTicketR ticketId = do
             Just existing -> do
                 let updates = catMaybes
                         [ (TicketSubject =.) <$> nonEmptyTrim (utrSubject req)
-                        , (\sid -> TicketStatusId =. Just (toSqlKey sid)) <$> utrStatusId req
-                        , (\pid -> TicketPriorityId =. Just (toSqlKey pid)) <$> utrPriorityId req
-                        , (\tid -> TicketTypeId =. Just (toSqlKey tid)) <$> utrTypeId req
-                        , (\sid -> TicketSourceId =. Just (toSqlKey sid)) <$> utrSourceId req
+                        , (\sid -> TicketStatusRef =. Just (toSqlKey sid)) <$> utrStatusId req
+                        , (\pid -> TicketPriorityRef =. Just (toSqlKey pid)) <$> utrPriorityId req
+                        , (\tid -> TicketTypeRef =. Just (toSqlKey tid)) <$> utrTypeId req
+                        , (\sid -> TicketSourceRef =. Just (toSqlKey sid)) <$> utrSourceId req
                         , (\iid -> TicketInboxId =. Just (toSqlKey iid)) <$> utrInboxId req
                         , (\mAid -> TicketAssignedToId =. (toSqlKey <$> mAid)) <$> utrAssignedToId req
                         , (\r -> TicketResponseTimeMins =. Just r) <$> utrResponseTimeMins req
@@ -210,7 +211,7 @@ patchApiTicketR ticketId = do
 
                 -- Record a system event thread when status changes
                 case utrStatusId req of
-                    Just newSid | Just (toSqlKey newSid) /= ticketStatusId existing -> do
+                    Just newSid | Just (toSqlKey newSid) /= ticketStatusRef existing -> do
                         mNewStatus <- get (toSqlKey newSid :: TicketStatusId)
                         evTypeId <- fmap entityKey <$> getBy (UniqueThreadTypeName "EventInfo")
                         let statusLabel = maybe "updated" ticketStatusName mNewStatus
@@ -294,7 +295,7 @@ postApiTicketThreadsR ticketId = do
                 insertAttachments threadId (cthrAttachments req)
 
                 let ticketUpdates = catMaybes
-                        [ (\s -> TicketStatusId =. Just s) <$> statusKey
+                        [ (\s -> TicketStatusRef =. Just s) <$> statusKey
                         , (\a -> TicketAssignedToId =. Just a) <$> assignedKey
                         ] ++ [TicketUpdatedAt =. now]
                 update ticketId ticketUpdates
@@ -414,10 +415,10 @@ loadTicketDetail tid = do
                 coreDto = TicketDetailCoreDto
                     { tdcSummary            = summary
                     , tdcMergedToTicketId   = fromSqlKey <$> ticketMergedToTicketId t
-                    , tdcTypeId             = fromSqlKey <$> ticketTypeId t
-                    , tdcTypeName           = fmap ticketTypeName (ticketTypeId t >>= (`Map.lookup` typeMap))
-                    , tdcSourceId           = fromSqlKey <$> ticketSourceId t
-                    , tdcSourceName         = fmap ticketSourceName (ticketSourceId t >>= (`Map.lookup` sourceMap))
+                    , tdcTypeId             = fromSqlKey <$> ticketTypeRef t
+                    , tdcTypeName           = fmap ticketTypeName (ticketTypeRef t >>= (`Map.lookup` typeMap))
+                    , tdcSourceId           = fromSqlKey <$> ticketSourceRef t
+                    , tdcSourceName         = fmap ticketSourceName (ticketSourceRef t >>= (`Map.lookup` sourceMap))
                     , tdcResponseTimeMins   = ticketResponseTimeMins t
                     , tdcResolutionTimeMins = ticketResolutionTimeMins t
                     }
@@ -461,8 +462,8 @@ toSummaryDto
 toSummaryDto statusMap priorityMap inboxMap custMap userMap tid t =
     let mCust   = ticketCustomerId t >>= (`Map.lookup` custMap)
         mUser   = ticketAssignedToId t >>= (`Map.lookup` userMap)
-        mStatus = ticketStatusId t >>= (`Map.lookup` statusMap)
-        mPrio   = ticketPriorityId t >>= (`Map.lookup` priorityMap)
+        mStatus = ticketStatusRef t >>= (`Map.lookup` statusMap)
+        mPrio   = ticketPriorityRef t >>= (`Map.lookup` priorityMap)
         mInbox  = ticketInboxId t >>= (`Map.lookup` inboxMap)
     in TicketSummaryDto
         { tsId             = fromSqlKey tid
@@ -474,11 +475,11 @@ toSummaryDto statusMap priorityMap inboxMap custMap userMap tid t =
         , tsCustomerEmail  = mCust >>= customerEmail
         , tsAssignedToId   = fromSqlKey <$> ticketAssignedToId t
         , tsAssignedToName = formatUserName <$> mUser
-        , tsStatusId       = fromSqlKey <$> ticketStatusId t
+        , tsStatusId       = fromSqlKey <$> ticketStatusRef t
         , tsStatusCode     = ticketStatusCode <$> mStatus
         , tsStatusName     = ticketStatusName <$> mStatus
         , tsStatusColor    = ticketStatusColor <$> mStatus
-        , tsPriorityId     = fromSqlKey <$> ticketPriorityId t
+        , tsPriorityId     = fromSqlKey <$> ticketPriorityRef t
         , tsPriorityName   = ticketPriorityName <$> mPrio
         , tsPriorityColor  = ticketPriorityColor <$> mPrio
         , tsInboxId        = fromSqlKey <$> ticketInboxId t
