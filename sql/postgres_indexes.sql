@@ -1,7 +1,6 @@
 -- ============================================================================
--- SimpleTickets: PostgreSQL 19 Full-Text Search & Statistics Indexes
+-- SimpleTickets: PostgreSQL 19 Full-Text Search, RBAC & Statistics Indexes
 -- ============================================================================
--- Adapted from Teamwork Tickets archive indexes for PostgreSQL 19.
 -- Idempotent: safe to run repeatedly via psql or automatic Yesod startup.
 -- ============================================================================
 
@@ -30,3 +29,26 @@ CREATE INDEX IF NOT EXISTS idx_ticket_status_created
 -- 6. B-tree index for tag filtering
 CREATE INDEX IF NOT EXISTS idx_ticket_tag_tag
     ON ticket_tag (tag);
+
+-- 7. Composite B-tree index for site-location filtering & statistics reports
+CREATE INDEX IF NOT EXISTS idx_ticket_site_location_created
+    ON ticket (site_location_id, created_at);
+
+-- 8. Composite B-tree index for customer "my tickets" portal queries
+CREATE INDEX IF NOT EXISTS idx_ticket_requester_created
+    ON ticket (requester_id, created_at DESC);
+
+-- 9. Site location ownership lookup by company
+CREATE INDEX IF NOT EXISTS idx_site_location_company
+    ON site_location (company_id, is_active);
+
+-- 10. User membership lookups by company and site
+CREATE INDEX IF NOT EXISTS idx_user_company
+    ON "user" (company_id);
+
+CREATE INDEX IF NOT EXISTS idx_user_site_location_site
+    ON user_site_location (site_location_id, user_id);
+
+-- 11. Impersonation audit trail lookup
+CREATE INDEX IF NOT EXISTS idx_impersonation_log_actor
+    ON impersonation_log (actor_user_id, started_at DESC);

@@ -34,6 +34,7 @@ dependencies:
 - fast-logger >=3.2
 - wai-logger >=2.4
 - file-embed
+- password >=3.0
 - safe
 - unordered-containers
 - containers
