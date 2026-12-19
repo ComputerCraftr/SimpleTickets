@@ -1,63 +1,68 @@
-# Define build arguments for versions
-ARG GHC_VERSION=9.2.8
-ARG NODE_VERSION=22
-ARG LTS_RESOLVER=lts-20.26
+# Build arguments for toolchain versions
+ARG GHC_VERSION=9.10.3
+ARG NODE_VERSION=24
+ARG LTS_RESOLVER=lts-24.72
 
-# Stage 1: Build Stage using Haskell slim image
-FROM haskell:${GHC_VERSION}-slim AS build
+# Stage 1: Build Vue 3 + Vite 8 + Tailwind CSS v4 frontend bundle
+FROM node:${NODE_VERSION}-alpine AS frontend-build
 
-# Re-define ARGs after FROM
-ARG NODE_VERSION
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: Build Yesod Haskell backend binary on Debian Bookworm
+FROM haskell:${GHC_VERSION}-slim-bookworm AS backend-build
+
 ARG LTS_RESOLVER
 
-# Install necessary dependencies
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libgmp-dev \
     libffi-dev \
     zlib1g-dev \
     libncurses-dev \
     libpq-dev \
-    curl \
-    gnupg \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js and npm (required for Tailwind CSS)
-RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash - \
-    && apt-get install -y nodejs
-
-# Set up the working directory
 WORKDIR /app
 
-# Copy the project files into the container
+COPY stack.yaml package.yaml ./
+RUN stack setup --resolver ${LTS_RESOLVER} \
+    && stack build --resolver ${LTS_RESOLVER} --only-dependencies
+
 COPY . .
+COPY --from=frontend-build /app/static/dist ./static/dist
 
-# Install project dependencies and build the project
-RUN stack setup --resolver ${LTS_RESOLVER}
-RUN stack build --resolver ${LTS_RESOLVER}
+RUN stack build --resolver ${LTS_RESOLVER} --copy-bins --local-bin-path /app/bin
 
-# Install and build Tailwind CSS
-RUN npm install -g tailwindcss
-RUN npx tailwindcss -i ./static/css/tailwind.css -o ./static/css/tailwind-output.css --minify
+# Stage 3: Minimal Debian Bookworm runtime (matches glibc of builder)
+FROM debian:bookworm-slim AS runtime
 
-# Stage 2: Runtime Stage using Alpine
-FROM alpine:latest
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgmp10 \
+    libpq5 \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --shell /usr/sbin/nologin appuser
 
-# Install runtime dependencies
-RUN apk add --no-cache \
-    libgmp \
-    postgresql-client
-
-# Set up the working directory
 WORKDIR /app
 
-# Copy the compiled binary and necessary assets from the build stage
-COPY --from=build /app/.stack-work/install/*/bin/my-yesod-project /app/my-yesod-project
-COPY --from=build /app/static /app/static
-COPY --from=build /app/config /app/config
-COPY --from=build /app/templates /app/templates
+COPY --from=backend-build /app/bin/simple-tickets /app/bin/simple-tickets
+COPY --from=backend-build /app/static /app/static
+COPY --from=backend-build /app/config /app/config
+COPY --from=backend-build /app/templates /app/templates
 
-# Expose the port Yesod runs on
+RUN chown -R appuser:appuser /app
+
+USER appuser
+
 EXPOSE 3000
 
-# Command to run the precompiled Yesod binary
-CMD ["/app/my-yesod-project"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:3000/api/health || exit 1
+
+CMD ["/app/bin/simple-tickets"]

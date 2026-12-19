@@ -2,9 +2,9 @@ services:
   nginx:
     image: nginx:alpine
     ports:
-      - "80:80"
+      - "${APP_PORT:-80}:80"
     volumes:
-      - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       - web
     networks:
@@ -15,22 +15,36 @@ services:
       context: .
       dockerfile: Dockerfile.dev
     environment:
-      DATABASE_URL: postgres://yesod_user:secure_password@db:5432/yesod_db
+      YESOD_PGHOST: db
+      YESOD_PGPORT: "5432"
+      YESOD_PGUSER: simple_tickets
+      YESOD_PGPASS: secure_password
+      YESOD_PGDATABASE: simple_tickets
+      YESOD_IP_FROM_HEADER: "true"
     volumes:
-      - .:/app:cached # Mount the current directory into /app inside the container
-      - /app/.stack-work # Ensure Stack build artifacts are accessible
+      - .:/app:cached
+      - stack_work:/app/.stack-work
+      - frontend_node_modules:/app/frontend/node_modules
+    depends_on:
+      db:
+        condition: service_healthy
     networks:
       - frontend
       - backend
 
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
-      POSTGRES_USER: yesod_user
+      POSTGRES_USER: simple_tickets
       POSTGRES_PASSWORD: secure_password
-      POSTGRES_DB: yesod_db
+      POSTGRES_DB: simple_tickets
     volumes:
-      - db_data:/var/lib/postgresql/data
+      - db_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U simple_tickets -d simple_tickets"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     networks:
       - backend
     expose:
@@ -38,7 +52,8 @@ services:
 
 volumes:
   db_data:
-
+  stack_work:
+  frontend_node_modules:
 
 networks:
   frontend:

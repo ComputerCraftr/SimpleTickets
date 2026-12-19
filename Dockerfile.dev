@@ -1,44 +1,39 @@
-# Define build arguments for versions
-ARG GHC_VERSION=9.2.8
-ARG NODE_VERSION=22
-ARG LTS_RESOLVER=lts-20.26
+# Build arguments for toolchain versions
+ARG GHC_VERSION=9.10.3
+ARG NODE_VERSION=24
+ARG LTS_RESOLVER=lts-24.72
 
-# Use the Haskell slim image for development
-FROM haskell:${GHC_VERSION}-slim
+FROM haskell:${GHC_VERSION}-slim-bookworm
 
-# Re-define ARGs after FROM
 ARG NODE_VERSION
 ARG LTS_RESOLVER
 
-# Install necessary dependencies
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libgmp-dev \
     libffi-dev \
     zlib1g-dev \
     libncurses-dev \
     libpq-dev \
+    postgresql-client \
     curl \
+    ca-certificates \
     gnupg \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Node.js and npm
+# Install Node.js LTS for building and testing the Vue 3 + Tailwind CSS v4 frontend
 RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash - \
-    && apt-get install -y nodejs
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
 
-# Set up the working directory
 WORKDIR /app
 
-# Copy stack and package configuration files
 COPY stack.yaml package.yaml ./
+RUN stack setup --resolver ${LTS_RESOLVER} \
+    && stack build --resolver ${LTS_RESOLVER} --only-dependencies --test --no-run-tests
 
-# Install project dependencies
-RUN stack setup --resolver ${LTS_RESOLVER}
+COPY frontend/package.json frontend/package-lock.json ./frontend/
+RUN npm --prefix frontend ci
 
-# Install Tailwind CSS globally
-RUN npm install -g tailwindcss
-
-# Expose the port Yesod runs on
 EXPOSE 3000
 
-# Command to ensure the project and assets are built, then start the Yesod development server
-CMD ["sh", "-c", "stack build --fast && npx tailwindcss -i ./static/css/tailwind.css -o ./static/css/tailwind-output.css --minify && stack exec yesod devel"]
+CMD ["sh", "-c", "npm --prefix frontend run build && stack build --fast && stack exec -- simple-tickets"]
