@@ -1,18 +1,127 @@
--- By default this file is used by `persistFileWith` in Model.hs (which is imported by Foundation.hs)
--- Syntax for this file here: https://github.com/yesodweb/persistent/blob/master/docs/Persistent-entity-syntax.md
+-- Persistent entity schema for SimpleTickets (PostgreSQL 19)
+-- Adapted from the core relational ticketing schema in /Users/john/Documents/GitHub/example/migrate.py
 
-User
+User json
     ident Text
+    email Text Maybe
+    firstName Text Maybe
+    lastName Text Maybe
+    role Text default='Agent'
+    state Text default='active'
+    avatarUrl Text Maybe
     password Text Maybe
+    createdAt UTCTime default=now()
+    updatedAt UTCTime default=now()
     UniqueUser ident
-    deriving Typeable
+    deriving Typeable Show Eq
+
 Email
     email Text
     userId UserId Maybe
     verkey Text Maybe
     UniqueEmail email
-Comment json -- Adding "json" causes ToJSON and FromJSON instances to be derived.
-    message Text
-    userId UserId Maybe
-    deriving Eq
-    deriving Show
+
+Company json
+    name Text
+    email Text Maybe
+    details Text Maybe
+    industry Text Maybe
+    website Text Maybe
+    kind Text Maybe
+    createdAt UTCTime default=now()
+    updatedAt UTCTime default=now()
+    deriving Show Eq
+
+Customer json
+    email Text Maybe
+    firstName Text Maybe
+    lastName Text Maybe
+    jobTitle Text Maybe
+    companyId CompanyId Maybe
+    phone Text Maybe
+    mobile Text Maybe
+    address Text Maybe
+    createdAt UTCTime default=now()
+    updatedAt UTCTime default=now()
+    deriving Show Eq
+
+TicketStatus json
+    code Text
+    name Text
+    displayOrder Int default=0
+    color Text default='#64748b'
+    state Text default='active'
+    UniqueTicketStatusCode code
+    deriving Show Eq
+
+TicketPriority json
+    name Text
+    displayOrder Int default=0
+    color Text default='#64748b'
+    UniqueTicketPriorityName name
+    deriving Show Eq
+
+TicketType json
+    name Text
+    displayOrder Int default=0
+    state Text default='active'
+    UniqueTicketTypeName name
+    deriving Show Eq
+
+TicketSource json
+    name Text
+    UniqueTicketSourceName name
+    deriving Show Eq
+
+Inbox json
+    name Text
+    UniqueInboxName name
+    deriving Show Eq
+
+ThreadType json
+    name Text
+    isDefaultVisible Bool default=true
+    UniqueThreadTypeName name
+    deriving Show Eq
+
+Ticket json
+    subject Text
+    customerId CustomerId Maybe
+    inboxId InboxId Maybe
+    priorityId TicketPriorityId Maybe
+    sourceId TicketSourceId Maybe
+    statusId TicketStatusId Maybe
+    typeId TicketTypeId Maybe
+    assignedToId UserId Maybe
+    mergedToTicketId TicketId Maybe
+    spamScore Int Maybe
+    responseTimeMins Int Maybe
+    resolutionTimeMins Int Maybe
+    createdAt UTCTime default=now()
+    updatedAt UTCTime default=now()
+    deriving Show Eq
+
+TicketTag json
+    ticketId TicketId
+    tag Text
+    UniqueTicketTag ticketId tag
+    deriving Show Eq
+
+TicketThread json
+    ticketId TicketId
+    body Text
+    threadTypeId ThreadTypeId Maybe
+    statusId TicketStatusId Maybe
+    assignedToId UserId Maybe
+    createdByCustomerId CustomerId Maybe
+    createdByUserId UserId Maybe
+    createdAt UTCTime default=now()
+    updatedAt UTCTime default=now()
+    deriving Show Eq
+
+ThreadAttachment json
+    threadId TicketThreadId
+    name Text
+    url Text Maybe
+    size Int64 Maybe
+    deriving Show Eq
