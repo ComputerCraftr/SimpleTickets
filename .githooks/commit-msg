@@ -1,0 +1,29 @@
+#!/usr/bin/env sh
+# Enforce Conventional Commits v1.0.0 (https://www.conventionalcommits.org/en/v1.0.0/)
+
+set -eu
+
+commit_msg_file="${1:?commit message file path required}"
+first_line="$(head -n 1 "$commit_msg_file" | tr -d '\r')"
+
+# Allow automatic merge, revert, fixup, and squash commits
+case "$first_line" in
+  Merge\ *|Revert\ \"*|fixup!\ *|squash!\ *)
+    exit 0
+    ;;
+esac
+
+pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/-]+\))?!?: .{1,100}$'
+
+if ! printf '%s\n' "$first_line" | grep -Eq "$pattern"; then
+  cat >&2 <<EOF
+ERROR: Commit message does not follow Conventional Commits v1.0.0.
+  Received: "$first_line"
+  Expected: <type>[optional (scope)][!]: <description>
+  Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert
+  Examples:
+    feat(tickets): add full-text search endpoint
+    build(haskell)!: upgrade to GHC 9.10.3 and Stackage LTS 24.72
+EOF
+  exit 1
+fi
