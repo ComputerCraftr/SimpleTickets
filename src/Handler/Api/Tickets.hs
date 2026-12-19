@@ -12,40 +12,52 @@ module Handler.Api.Tickets
     , postApiTicketThreadsR
     ) where
 
+import Auth.RBAC
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import qualified Data.Time.Calendar as Cal
 import qualified Data.Time.Format as TimeFmt
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
+import Handler.Api.Admin (formatAddressSummary)
 import Handler.Api.Types
 import Import
 
 getApiTicketsR :: Handler Value
 getApiTicketsR = do
-    mTicketIdTxt <- lookupTrimParam "ticketId"
-    mSubject     <- lookupTrimParam "subject"
-    mBody        <- lookupTrimParam "body"
-    mStatusTxt   <- lookupTrimParam "statusId"
-    mPriorityTxt <- lookupTrimParam "priorityId"
-    mInboxTxt    <- lookupTrimParam "inboxId"
-    mDateTxt     <- lookupTrimParam "date"
-    mIncludeAll  <- lookupTrimParam "includeAllThreads"
-    mPageTxt     <- lookupTrimParam "page"
-    mPerPageTxt  <- lookupTrimParam "perPage"
+    ctx <- requireAnyPermission ["tickets.view_all", "tickets.view_own"]
+    let canViewAll = hasPerm "tickets.view_all" ctx
+        effectiveUid = fromSqlKey (entityKey (acEffective ctx))
+
+    mTicketIdTxt  <- lookupTrimParam "ticketId"
+    mSubject      <- lookupTrimParam "subject"
+    mBody         <- lookupTrimParam "body"
+    mStatusTxt    <- lookupTrimParam "statusId"
+    mPriorityTxt  <- lookupTrimParam "priorityId"
+    mInboxTxt     <- lookupTrimParam "inboxId"
+    mSiteTxt      <- lookupTrimParam "siteLocationId"
+    mCompanyTxt   <- lookupTrimParam "companyId"
+    mDateTxt      <- lookupTrimParam "date"
+    mIncludeAll   <- lookupTrimParam "includeAllThreads"
+    mPageTxt      <- lookupTrimParam "page"
+    mPerPageTxt   <- lookupTrimParam "perPage"
 
     mTicketId   <- parseOptionalInt64 "ticketId" mTicketIdTxt
     mStatusId   <- parseOptionalInt64 "statusId" mStatusTxt
     mPriorityId <- parseOptionalInt64 "priorityId" mPriorityTxt
     mInboxId    <- parseOptionalInt64 "inboxId" mInboxTxt
+    mSiteId     <- parseOptionalInt64 "siteLocationId" mSiteTxt
+    mCompanyId  <- parseOptionalInt64 "companyId" mCompanyTxt
     mDate       <- parseOptionalDay "date" mDateTxt
 
-    let includeAll = maybe False (\v -> T.toLower v `elem` ["true", "1", "yes"]) mIncludeAll
+    let includeAll = canViewAll && maybe False (\v -> T.toLower v `elem` ["true", "1", "yes"]) mIncludeAll
+        mForcedReq = if canViewAll then Nothing else Just effectiveUid
+        hideNotes  = not canViewAll
         page       = max 1 (fromMaybe 1 (mPageTxt >>= readMay))
         perPage    = min 100 $ max 1 (fromMaybe 20 (mPerPageTxt >>= readMay))
         offsetVal  = (page - 1) * perPage
 
         (whereClauses, params) = buildTicketWhere
-            mTicketId mSubject mBody mStatusId mPriorityId mInboxId mDate includeAll
+            mForcedReq mTicketId mSubject mBody mStatusId mPriorityId mInboxId mSiteId mCompanyId mDate includeAll hideNotes
 
         whereSql =
             if null whereClauses
@@ -76,6 +88,10 @@ getApiTicketsR = do
 
 postApiTicketsR :: Handler Value
 postApiTicketsR = do
+    ctx <- requirePermission "tickets.create"
+    let canManage    = hasPerm "tickets.manage" ctx
+        effectiveUid = entityKey (acEffective ctx)
+
     req <- requireCheckJsonBody :: Handler CreateTicketReq
     let subjectClean = T.strip (ctrSubject req)
     when (T.null subjectClean) $
@@ -83,31 +99,55 @@ postApiTicketsR = do
             [ "errors" .= (["Ticket subject is required."] :: [Text]) ]
 
     now <- liftIO getCurrentTime
-    let createdTime = fromMaybe now (ctrCreatedAt req)
+    let createdTime = if canManage then fromMaybe now (ctrCreatedAt req) else now
 
     detail <- runDB $ do
-        resolvedCustomerId <- case ctrCustomerId req of
-            Just cid -> return $ Just (toSqlKey cid)
-            Nothing ->
-                let cEmail = nonEmptyTrim (ctrCustomerEmail req)
-                    cFirst = nonEmptyTrim (ctrCustomerFirstName req)
-                    cLast  = nonEmptyTrim (ctrCustomerLastName req)
-                in if isJust cEmail || isJust cFirst || isJust cLast
-                    then Just <$> insert Customer
-                        { customerEmail     = cEmail
-                        , customerFirstName = cFirst
-                        , customerLastName  = cLast
-                        , customerJobTitle  = Nothing
-                        , customerCompanyId = Nothing
-                        , customerPhone     = Nothing
-                        , customerMobile    = Nothing
-                        , customerAddress   = Nothing
-                        , customerCreatedAt = now
-                        , customerUpdatedAt = now
-                        }
-                    else return Nothing
+        resolvedRequesterId <-
+            if not canManage
+                then return (Just effectiveUid)
+                else case ctrRequesterId req of
+                    Just rid -> return $ Just (toSqlKey rid)
+                    Nothing ->
+                        let cEmail = fmap T.toLower (nonEmptyTrim (ctrCustomerEmail req))
+                            cFirst = nonEmptyTrim (ctrCustomerFirstName req)
+                            cLast  = nonEmptyTrim (ctrCustomerLastName req)
+                        in case cEmail of
+                            Just em -> do
+                                mExisting <- getBy (UniqueUserEmail em)
+                                case mExisting of
+                                    Just (Entity uid _) -> return (Just uid)
+                                    Nothing -> do
+                                        mCustRole <- getBy (UniqueRoleCode "customer")
+                                        case mCustRole of
+                                            Nothing -> return (Just effectiveUid)
+                                            Just (Entity custRid _) -> Just <$> insert User
+                                                { userIdent     = em
+                                                , userEmail     = em
+                                                , userFirstName = fromMaybe "Customer" cFirst
+                                                , userLastName  = fromMaybe "" cLast
+                                                , userJobTitle  = Nothing
+                                                , userPhone     = Nothing
+                                                , userMobile    = Nothing
+                                                , userAvatarUrl = Nothing
+                                                , userPassword  = Nothing
+                                                , userRoleId    = custRid
+                                                , userCompanyId = toSqlKey <$> ctrCompanyId req
+                                                , userAddressId = Nothing
+                                                , userIsActive  = True
+                                                , userCreatedAt = now
+                                                , userUpdatedAt = now
+                                                }
+                            Nothing -> return (Just effectiveUid)
 
-        resolvedStatusId <- case ctrStatusId req of
+        resolvedSiteId <- case ctrSiteLocationId req of
+            Just sid -> return $ Just (toSqlKey sid)
+            Nothing -> case resolvedRequesterId of
+                Nothing -> return Nothing
+                Just rUid -> do
+                    mLink <- selectFirst [UserSiteLocationUserId ==. rUid] [Desc UserSiteLocationIsPrimary, Asc UserSiteLocationId]
+                    return $ fmap (userSiteLocationSiteLocationId . entityVal) mLink
+
+        resolvedStatusId <- case (if canManage then ctrStatusId req else Nothing) of
             Just sid -> return $ Just (toSqlKey sid)
             Nothing  -> fmap entityKey <$> getBy (UniqueTicketStatusCode "active")
 
@@ -127,19 +167,24 @@ postApiTicketsR = do
             Just sid -> return $ Just (toSqlKey sid)
             Nothing  -> fmap entityKey <$> getBy (UniqueTicketSourceName "Web")
 
+        let assignedId   = if canManage then toSqlKey <$> ctrAssignedToId req else Nothing
+            respMins     = if canManage then ctrResponseTimeMins req else Nothing
+            resolMins    = if canManage then ctrResolutionTimeMins req else Nothing
+
         ticketId <- insert Ticket
             { ticketSubject            = subjectClean
-            , ticketCustomerId         = resolvedCustomerId
+            , ticketRequesterId        = resolvedRequesterId
+            , ticketAssignedToId       = assignedId
+            , ticketSiteLocationId     = resolvedSiteId
             , ticketInboxId            = resolvedInboxId
             , ticketPriorityRef        = resolvedPriorityId
             , ticketSourceRef          = resolvedSourceId
             , ticketStatusRef          = resolvedStatusId
             , ticketTypeRef            = resolvedTypeId
-            , ticketAssignedToId       = toSqlKey <$> ctrAssignedToId req
             , ticketMergedToTicketId   = Nothing
             , ticketSpamScore          = Nothing
-            , ticketResponseTimeMins   = ctrResponseTimeMins req
-            , ticketResolutionTimeMins = ctrResolutionTimeMins req
+            , ticketResponseTimeMins   = respMins
+            , ticketResolutionTimeMins = resolMins
             , ticketCreatedAt          = createdTime
             , ticketUpdatedAt          = createdTime
             }
@@ -153,19 +198,18 @@ postApiTicketsR = do
             Just bodyTxt -> do
                 msgTypeId <- fmap entityKey <$> getBy (UniqueThreadTypeName "Message")
                 threadId <- insert TicketThread
-                    { ticketThreadTicketId            = ticketId
-                    , ticketThreadBody                = bodyTxt
-                    , ticketThreadThreadTypeId        = msgTypeId
-                    , ticketThreadStatusId            = resolvedStatusId
-                    , ticketThreadAssignedToId        = toSqlKey <$> ctrAssignedToId req
-                    , ticketThreadCreatedByCustomerId = resolvedCustomerId
-                    , ticketThreadCreatedByUserId     = Nothing
-                    , ticketThreadCreatedAt           = createdTime
-                    , ticketThreadUpdatedAt           = createdTime
+                    { ticketThreadTicketId        = ticketId
+                    , ticketThreadBody            = bodyTxt
+                    , ticketThreadThreadTypeId    = msgTypeId
+                    , ticketThreadStatusId        = resolvedStatusId
+                    , ticketThreadAssignedToId    = assignedId
+                    , ticketThreadCreatedByUserId = resolvedRequesterId <|> Just effectiveUid
+                    , ticketThreadCreatedAt       = createdTime
+                    , ticketThreadUpdatedAt       = createdTime
                     }
                 insertAttachments threadId (ctrAttachments req)
 
-        loadTicketDetail ticketId
+        loadTicketDetail canManage ticketId
 
     case detail of
         Nothing  -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found after creation."] :: [Text]) ]
@@ -173,13 +217,25 @@ postApiTicketsR = do
 
 getApiTicketR :: TicketId -> Handler Value
 getApiTicketR ticketId = do
-    mDetail <- runDB $ loadTicketDetail ticketId
-    case mDetail of
-        Nothing  -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found."] :: [Text]) ]
-        Just dto -> returnJson $ object [ "data" .= dto ]
+    ctx <- requireAnyPermission ["tickets.view_all", "tickets.view_own"]
+    let canViewAll   = hasPerm "tickets.view_all" ctx
+        effectiveUid = entityKey (acEffective ctx)
+
+    mTicket <- runDB $ get ticketId
+    case mTicket of
+        Nothing -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found."] :: [Text]) ]
+        Just t -> do
+            when (not canViewAll && ticketRequesterId t /= Just effectiveUid) $
+                sendStatusJSON status403 $ object
+                    [ "errors" .= (["Forbidden: you can only view your own tickets."] :: [Text]) ]
+            mDetail <- runDB $ loadTicketDetail canViewAll ticketId
+            case mDetail of
+                Nothing  -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found."] :: [Text]) ]
+                Just dto -> returnJson $ object [ "data" .= dto ]
 
 patchApiTicketR :: TicketId -> Handler Value
 patchApiTicketR ticketId = do
+    void $ requirePermission "tickets.manage"
     req <- requireCheckJsonBody :: Handler UpdateTicketReq
     now <- liftIO getCurrentTime
 
@@ -190,6 +246,7 @@ patchApiTicketR ticketId = do
             Just existing -> do
                 let updates = catMaybes
                         [ (TicketSubject =.) <$> nonEmptyTrim (utrSubject req)
+                        , (\mSid -> TicketSiteLocationId =. (toSqlKey <$> mSid)) <$> utrSiteLocationId req
                         , (\sid -> TicketStatusRef =. Just (toSqlKey sid)) <$> utrStatusId req
                         , (\pid -> TicketPriorityRef =. Just (toSqlKey pid)) <$> utrPriorityId req
                         , (\tid -> TicketTypeRef =. Just (toSqlKey tid)) <$> utrTypeId req
@@ -209,26 +266,24 @@ patchApiTicketR ticketId = do
                         forM_ cleanTags $ \tg ->
                             void $ insertBy (TicketTag ticketId tg)
 
-                -- Record a system event thread when status changes
                 case utrStatusId req of
                     Just newSid | Just (toSqlKey newSid) /= ticketStatusRef existing -> do
                         mNewStatus <- get (toSqlKey newSid :: TicketStatusId)
                         evTypeId <- fmap entityKey <$> getBy (UniqueThreadTypeName "EventInfo")
                         let statusLabel = maybe "updated" ticketStatusName mNewStatus
                         void $ insert TicketThread
-                            { ticketThreadTicketId            = ticketId
-                            , ticketThreadBody                = "Status changed to " <> statusLabel
-                            , ticketThreadThreadTypeId        = evTypeId
-                            , ticketThreadStatusId            = Just (toSqlKey newSid)
-                            , ticketThreadAssignedToId        = ticketAssignedToId existing
-                            , ticketThreadCreatedByCustomerId = Nothing
-                            , ticketThreadCreatedByUserId     = Nothing
-                            , ticketThreadCreatedAt           = now
-                            , ticketThreadUpdatedAt           = now
+                            { ticketThreadTicketId        = ticketId
+                            , ticketThreadBody            = "Status changed to " <> statusLabel
+                            , ticketThreadThreadTypeId    = evTypeId
+                            , ticketThreadStatusId        = Just (toSqlKey newSid)
+                            , ticketThreadAssignedToId    = ticketAssignedToId existing
+                            , ticketThreadCreatedByUserId = Nothing
+                            , ticketThreadCreatedAt       = now
+                            , ticketThreadUpdatedAt       = now
                             }
                     _ -> return ()
 
-                loadTicketDetail ticketId
+                loadTicketDetail True ticketId
 
     case mDetail of
         Nothing  -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found."] :: [Text]) ]
@@ -236,6 +291,7 @@ patchApiTicketR ticketId = do
 
 deleteApiTicketR :: TicketId -> Handler Value
 deleteApiTicketR ticketId = do
+    void $ requirePermission "tickets.manage"
     existed <- runDB $ do
         mExisting <- get ticketId
         case mExisting of
@@ -256,41 +312,47 @@ deleteApiTicketR ticketId = do
 
 postApiTicketThreadsR :: TicketId -> Handler Value
 postApiTicketThreadsR ticketId = do
+    ctx <- requireAnyPermission ["tickets.manage", "tickets.view_own"]
+    let canManage    = hasPerm "tickets.manage" ctx
+        effectiveUid = entityKey (acEffective ctx)
+
     req <- requireCheckJsonBody :: Handler CreateThreadReq
     let cleanBody = T.strip (cthrBody req)
     when (T.null cleanBody) $
         sendStatusJSON status400 $ object
             [ "errors" .= (["Thread body is required."] :: [Text]) ]
 
-    now <- liftIO getCurrentTime
-    mAuthUid <- maybeAuthId
+    mExistingTicket <- runDB $ get ticketId
+    case mExistingTicket of
+        Nothing -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found."] :: [Text]) ]
+        Just existingTicket -> do
+            when (not canManage && ticketRequesterId existingTicket /= Just effectiveUid) $
+                sendStatusJSON status403 $ object
+                    [ "errors" .= (["Forbidden: you can only reply to your own tickets."] :: [Text]) ]
 
-    mResult <- runDB $ do
-        mTicket <- get ticketId
-        case mTicket of
-            Nothing -> return Nothing
-            Just _ -> do
-                resolvedThreadTypeId <- case cthrThreadTypeId req of
-                    Just ttid -> return $ Just (toSqlKey ttid)
-                    Nothing -> case nonEmptyTrim (cthrThreadTypeName req) of
-                        Just ttName -> fmap entityKey <$> getBy (UniqueThreadTypeName ttName)
-                        Nothing     -> fmap entityKey <$> getBy (UniqueThreadTypeName "Message")
+            now <- liftIO getCurrentTime
+            mResult <- runDB $ do
+                resolvedThreadTypeId <-
+                    if not canManage
+                        then fmap entityKey <$> getBy (UniqueThreadTypeName "Message")
+                        else case cthrThreadTypeId req of
+                            Just ttid -> return $ Just (toSqlKey ttid)
+                            Nothing -> case nonEmptyTrim (cthrThreadTypeName req) of
+                                Just ttName -> fmap entityKey <$> getBy (UniqueThreadTypeName ttName)
+                                Nothing     -> fmap entityKey <$> getBy (UniqueThreadTypeName "Message")
 
-                let statusKey   = toSqlKey <$> cthrStatusId req
-                    assignedKey = toSqlKey <$> cthrAssignedToId req
-                    custKey     = toSqlKey <$> cthrCreatedByCustomerId req
-                    userKey     = (toSqlKey <$> cthrCreatedByUserId req) <|> mAuthUid
+                let statusKey   = if canManage then toSqlKey <$> cthrStatusId req else Nothing
+                    assignedKey = if canManage then toSqlKey <$> cthrAssignedToId req else Nothing
 
                 threadId <- insert TicketThread
-                    { ticketThreadTicketId            = ticketId
-                    , ticketThreadBody                = cleanBody
-                    , ticketThreadThreadTypeId        = resolvedThreadTypeId
-                    , ticketThreadStatusId            = statusKey
-                    , ticketThreadAssignedToId        = assignedKey
-                    , ticketThreadCreatedByCustomerId = custKey
-                    , ticketThreadCreatedByUserId     = userKey
-                    , ticketThreadCreatedAt           = now
-                    , ticketThreadUpdatedAt           = now
+                    { ticketThreadTicketId        = ticketId
+                    , ticketThreadBody            = cleanBody
+                    , ticketThreadThreadTypeId    = resolvedThreadTypeId
+                    , ticketThreadStatusId        = statusKey
+                    , ticketThreadAssignedToId    = assignedKey
+                    , ticketThreadCreatedByUserId = Just effectiveUid
+                    , ticketThreadCreatedAt       = now
+                    , ticketThreadUpdatedAt       = now
                     }
                 insertAttachments threadId (cthrAttachments req)
 
@@ -302,24 +364,29 @@ postApiTicketThreadsR ticketId = do
 
                 loadSingleThread threadId
 
-    case mResult of
-        Nothing  -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found."] :: [Text]) ]
-        Just dto -> sendStatusJSON status201 $ object [ "data" .= dto ]
+            case mResult of
+                Nothing  -> sendStatusJSON status404 $ object [ "errors" .= (["Ticket not found."] :: [Text]) ]
+                Just dto -> sendStatusJSON status201 $ object [ "data" .= dto ]
 
--- | Build parameterized WHERE clauses for ticket search.
+-- | Parameterized WHERE clauses for ticket search with customer/site/company filtering.
 buildTicketWhere
     :: Maybe Int64
+    -> Maybe Int64
     -> Maybe Text
     -> Maybe Text
+    -> Maybe Int64
+    -> Maybe Int64
     -> Maybe Int64
     -> Maybe Int64
     -> Maybe Int64
     -> Maybe Cal.Day
     -> Bool
+    -> Bool
     -> ([Text], [PersistValue])
-buildTicketWhere mTicketId mSubject mBody mStatusId mPriorityId mInboxId mDate includeAll =
+buildTicketWhere mForcedReq mTicketId mSubject mBody mStatusId mPriorityId mInboxId mSiteId mCompanyId mDate includeAll hideNotes =
     let parts = catMaybes
-            [ (\tid -> ("t.id = ?", [PersistInt64 tid])) <$> mTicketId
+            [ (\rid -> ("t.requester_id = ?", [PersistInt64 rid])) <$> mForcedReq
+            , (\tid -> ("t.id = ?", [PersistInt64 tid])) <$> mTicketId
             , (\subj ->
                 ( "(to_tsvector('english', coalesce(t.subject, '')) @@ websearch_to_tsquery('english', ?) OR t.subject ILIKE ?)"
                 , [PersistText subj, PersistText ("%" <> subj <> "%")]
@@ -329,15 +396,25 @@ buildTicketWhere mTicketId mSubject mBody mStatusId mPriorityId mInboxId mDate i
                         if includeAll
                             then ""
                             else " AND COALESCE(tht.is_default_visible, TRUE) = TRUE"
+                    noteClause =
+                        if hideNotes
+                            then " AND LOWER(COALESCE(tht.name, 'message')) <> 'note'"
+                            else ""
                 in
                 ( "EXISTS (SELECT 1 FROM ticket_thread tt LEFT JOIN thread_type tht ON tht.id = tt.thread_type_id WHERE tt.ticket_id = t.id"
                   <> visClause
+                  <> noteClause
                   <> " AND (to_tsvector('english', coalesce(tt.body, '')) @@ websearch_to_tsquery('english', ?) OR tt.body ILIKE ?))"
                 , [PersistText body, PersistText ("%" <> body <> "%")]
                 )) <$> mBody
             , (\sid -> ("t.status_id = ?", [PersistInt64 sid])) <$> mStatusId
             , (\pid -> ("t.priority_id = ?", [PersistInt64 pid])) <$> mPriorityId
             , (\iid -> ("t.inbox_id = ?", [PersistInt64 iid])) <$> mInboxId
+            , (\sid -> ("t.site_location_id = ?", [PersistInt64 sid])) <$> mSiteId
+            , (\cid ->
+                ( "EXISTS (SELECT 1 FROM \"user\" u WHERE u.id = t.requester_id AND u.company_id = ?)"
+                , [PersistInt64 cid]
+                )) <$> mCompanyId
             , (\d ->
                 ( "(t.created_at AT TIME ZONE 'UTC')::date = ?::date"
                 , [PersistDay d]
@@ -366,17 +443,17 @@ loadTicketSummaries tids = do
     statusMap   <- entityMap <$> selectList [] []
     priorityMap <- entityMap <$> selectList [] []
     inboxMap    <- entityMap <$> selectList [] []
+    siteMap     <- entityMap <$> selectList [] []
+    addrMap     <- entityMap <$> selectList [] []
+    compMap     <- entityMap <$> selectList [] []
 
-    let custIds = ordNub $ mapMaybe (ticketCustomerId . snd) ordered
-        userIds = ordNub $ mapMaybe (ticketAssignedToId . snd) ordered
-
-    custMap <- entityMap <$> if null custIds then return [] else selectList [CustomerId <-. custIds] []
+    let userIds = ordNub $ concatMap (\(_, t) -> catMaybes [ticketRequesterId t, ticketAssignedToId t]) ordered
     userMap <- entityMap <$> if null userIds then return [] else selectList [UserId <-. userIds] []
 
-    return $ map (\(tid, t) -> toSummaryDto statusMap priorityMap inboxMap custMap userMap tid t) ordered
+    return $ map (\(tid, t) -> toSummaryDto statusMap priorityMap inboxMap siteMap addrMap compMap userMap tid t) ordered
 
-loadTicketDetail :: TicketId -> DB (Maybe TicketDetailDto)
-loadTicketDetail tid = do
+loadTicketDetail :: Bool -> TicketId -> DB (Maybe TicketDetailDto)
+loadTicketDetail includePrivateThreads tid = do
     mTicket <- get tid
     case mTicket of
         Nothing -> return Nothing
@@ -387,6 +464,10 @@ loadTicketDetail tid = do
             typeMap       <- entityMap <$> selectList [] []
             sourceMap     <- entityMap <$> selectList [] []
             threadTypeMap <- entityMap <$> selectList [] []
+            roleMap       <- entityMap <$> selectList [] []
+            siteMap       <- entityMap <$> selectList [] []
+            addrMap       <- entityMap <$> selectList [] []
+            compMap       <- entityMap <$> selectList [] []
 
             tagEnts    <- selectList [TicketTagTicketId ==. tid] [Asc TicketTagTag]
             threadEnts <- selectList [TicketThreadTicketId ==. tid] [Asc TicketThreadCreatedAt, Asc TicketThreadId]
@@ -401,17 +482,15 @@ loadTicketDetail tid = do
                     | Entity k v <- attEnts
                     ]
 
-            let custIds = ordNub $ catMaybes (ticketCustomerId t : map (ticketThreadCreatedByCustomerId . entityVal) threadEnts)
-                userIds = ordNub $ catMaybes
-                    ( ticketAssignedToId t
-                    : map (ticketThreadCreatedByUserId . entityVal) threadEnts
+            let userIds = ordNub $ catMaybes
+                    ( [ticketRequesterId t, ticketAssignedToId t]
+                    ++ map (ticketThreadCreatedByUserId . entityVal) threadEnts
                     ++ map (ticketThreadAssignedToId . entityVal) threadEnts
                     )
 
-            custMap <- entityMap <$> if null custIds then return [] else selectList [CustomerId <-. custIds] []
             userMap <- entityMap <$> if null userIds then return [] else selectList [UserId <-. userIds] []
 
-            let summary = toSummaryDto statusMap priorityMap inboxMap custMap userMap tid t
+            let summary = toSummaryDto statusMap priorityMap inboxMap siteMap addrMap compMap userMap tid t
                 coreDto = TicketDetailCoreDto
                     { tdcSummary            = summary
                     , tdcMergedToTicketId   = fromSqlKey <$> ticketMergedToTicketId t
@@ -422,12 +501,16 @@ loadTicketDetail tid = do
                     , tdcResponseTimeMins   = ticketResponseTimeMins t
                     , tdcResolutionTimeMins = ticketResolutionTimeMins t
                     }
-                threadDtos = map (toThreadDto threadTypeMap statusMap custMap userMap attMap) threadEnts
+                allThreadDtos = map (toThreadDto threadTypeMap statusMap roleMap userMap attMap) threadEnts
+                visibleDtos =
+                    if includePrivateThreads
+                        then allThreadDtos
+                        else filter (\th -> ttIsDefaultVisible th && T.toLower (ttThreadTypeName th) /= "note") allThreadDtos
 
             return $ Just TicketDetailDto
                 { tdTicket  = coreDto
                 , tdTags    = map (ticketTagTag . entityVal) tagEnts
-                , tdThreads = threadDtos
+                , tdThreads = visibleDtos
                 }
 
 loadSingleThread :: TicketThreadId -> DB (Maybe TicketThreadDto)
@@ -438,75 +521,88 @@ loadSingleThread thId = do
         Just th -> do
             statusMap     <- entityMap <$> selectList [] []
             threadTypeMap <- entityMap <$> selectList [] []
+            roleMap       <- entityMap <$> selectList [] []
             attEnts       <- selectList [ThreadAttachmentThreadId ==. thId] [Asc ThreadAttachmentId]
             let attMap = Map.singleton thId
                     [ TicketAttachmentDto (fromSqlKey k) (threadAttachmentName v) (threadAttachmentUrl v) (threadAttachmentSize v)
                     | Entity k v <- attEnts
                     ]
-            custMap <- case ticketThreadCreatedByCustomerId th of
-                Nothing  -> return Map.empty
-                Just cid -> maybe Map.empty (Map.singleton cid) <$> get cid
             let uIds = catMaybes [ticketThreadCreatedByUserId th, ticketThreadAssignedToId th]
             userMap <- entityMap <$> if null uIds then return [] else selectList [UserId <-. uIds] []
-            return $ Just $ toThreadDto threadTypeMap statusMap custMap userMap attMap (Entity thId th)
+            return $ Just $ toThreadDto threadTypeMap statusMap roleMap userMap attMap (Entity thId th)
 
 toSummaryDto
     :: Map TicketStatusId TicketStatus
     -> Map TicketPriorityId TicketPriority
     -> Map InboxId Inbox
-    -> Map CustomerId Customer
+    -> Map SiteLocationId SiteLocation
+    -> Map AddressId Address
+    -> Map CompanyId Company
     -> Map UserId User
     -> TicketId
     -> Ticket
     -> TicketSummaryDto
-toSummaryDto statusMap priorityMap inboxMap custMap userMap tid t =
-    let mCust   = ticketCustomerId t >>= (`Map.lookup` custMap)
-        mUser   = ticketAssignedToId t >>= (`Map.lookup` userMap)
+toSummaryDto statusMap priorityMap inboxMap siteMap addrMap compMap userMap tid t =
+    let mReq    = ticketRequesterId t >>= (`Map.lookup` userMap)
+        mAgent  = ticketAssignedToId t >>= (`Map.lookup` userMap)
         mStatus = ticketStatusRef t >>= (`Map.lookup` statusMap)
         mPrio   = ticketPriorityRef t >>= (`Map.lookup` priorityMap)
         mInbox  = ticketInboxId t >>= (`Map.lookup` inboxMap)
+        mSite   = ticketSiteLocationId t >>= (`Map.lookup` siteMap)
+        mSiteAddr = mSite >>= siteLocationAddressId >>= (`Map.lookup` addrMap)
+        mCompId = (mReq >>= userCompanyId) <|> fmap siteLocationCompanyId mSite
+        mComp   = mCompId >>= (`Map.lookup` compMap)
     in TicketSummaryDto
-        { tsId             = fromSqlKey tid
-        , tsSubject        = ticketSubject t
-        , tsCreatedAt      = ticketCreatedAt t
-        , tsUpdatedAt      = ticketUpdatedAt t
-        , tsCustomerId     = fromSqlKey <$> ticketCustomerId t
-        , tsCustomerName   = formatCustomerName <$> mCust
-        , tsCustomerEmail  = mCust >>= customerEmail
-        , tsAssignedToId   = fromSqlKey <$> ticketAssignedToId t
-        , tsAssignedToName = formatUserName <$> mUser
-        , tsStatusId       = fromSqlKey <$> ticketStatusRef t
-        , tsStatusCode     = ticketStatusCode <$> mStatus
-        , tsStatusName     = ticketStatusName <$> mStatus
-        , tsStatusColor    = ticketStatusColor <$> mStatus
-        , tsPriorityId     = fromSqlKey <$> ticketPriorityRef t
-        , tsPriorityName   = ticketPriorityName <$> mPrio
-        , tsPriorityColor  = ticketPriorityColor <$> mPrio
-        , tsInboxId        = fromSqlKey <$> ticketInboxId t
-        , tsInboxName      = inboxName <$> mInbox
+        { tsId                 = fromSqlKey tid
+        , tsSubject            = ticketSubject t
+        , tsCreatedAt          = ticketCreatedAt t
+        , tsUpdatedAt          = ticketUpdatedAt t
+        , tsRequesterId        = fromSqlKey <$> ticketRequesterId t
+        , tsCustomerName       = formatFullName <$> mReq
+        , tsCustomerEmail      = userEmail <$> mReq
+        , tsCompanyId          = fromSqlKey <$> mCompId
+        , tsCompanyName        = companyName <$> mComp
+        , tsSiteLocationId     = fromSqlKey <$> ticketSiteLocationId t
+        , tsSiteLocationCode   = siteLocationCode <$> mSite
+        , tsSiteLocationName   = siteLocationName <$> mSite
+        , tsSiteAddressSummary = formatAddressSummary <$> mSiteAddr
+        , tsAssignedToId       = fromSqlKey <$> ticketAssignedToId t
+        , tsAssignedToName     = formatFullName <$> mAgent
+        , tsStatusId           = fromSqlKey <$> ticketStatusRef t
+        , tsStatusCode         = ticketStatusCode <$> mStatus
+        , tsStatusName         = ticketStatusName <$> mStatus
+        , tsStatusColor        = ticketStatusColor <$> mStatus
+        , tsPriorityId         = fromSqlKey <$> ticketPriorityRef t
+        , tsPriorityName       = ticketPriorityName <$> mPrio
+        , tsPriorityColor      = ticketPriorityColor <$> mPrio
+        , tsInboxId            = fromSqlKey <$> ticketInboxId t
+        , tsInboxName          = inboxName <$> mInbox
         }
 
 toThreadDto
     :: Map ThreadTypeId ThreadType
     -> Map TicketStatusId TicketStatus
-    -> Map CustomerId Customer
+    -> Map RoleId Role
     -> Map UserId User
     -> Map TicketThreadId [TicketAttachmentDto]
     -> Entity TicketThread
     -> TicketThreadDto
-toThreadDto threadTypeMap statusMap custMap userMap attMap (Entity k th) =
-    let mTt     = ticketThreadThreadTypeId th >>= (`Map.lookup` threadTypeMap)
-        ttName  = maybe "Message" threadTypeName mTt
-        isVis   = maybe True threadTypeIsDefaultVisible mTt
-        mCust   = ticketThreadCreatedByCustomerId th >>= (`Map.lookup` custMap)
-        mUser   = ticketThreadCreatedByUserId th >>= (`Map.lookup` userMap)
-        (aType, aName, aEmail, aRole) = case (mCust, mUser, isVis) of
-            (Just c, _, _) -> ("customer", formatCustomerName c, customerEmail c, Nothing)
-            (_, Just u, _) -> ("agent", formatUserName u, userEmail u, Just (userRole u))
-            (_, _, False)  -> ("system", "System", Nothing, Nothing)
-            _              -> ("unknown", "System", Nothing, Nothing)
+toThreadDto threadTypeMap statusMap roleMap userMap attMap (Entity k th) =
+    let mTt    = ticketThreadThreadTypeId th >>= (`Map.lookup` threadTypeMap)
+        ttName = maybe "Message" threadTypeName mTt
+        isVis  = maybe True threadTypeIsDefaultVisible mTt
+        mUser  = ticketThreadCreatedByUserId th >>= (`Map.lookup` userMap)
+        (aType, aName, aEmail, aRole) = case (mUser, isVis) of
+            (Just u, _) ->
+                let mR = Map.lookup (userRoleId u) roleMap
+                    rCode = fmap roleCode mR
+                    rName = fmap roleName mR
+                    kind = if rCode == Just "customer" then "customer" else "agent"
+                in (kind, formatFullName u, Just (userEmail u), if kind == "agent" then rName else Nothing)
+            (Nothing, False) -> ("system", "System", Nothing, Nothing)
+            _                -> ("unknown", "System", Nothing, Nothing)
         mStName = fmap ticketStatusName (ticketThreadStatusId th >>= (`Map.lookup` statusMap))
-        mAsName = fmap formatUserName (ticketThreadAssignedToId th >>= (`Map.lookup` userMap))
+        mAsName = fmap formatFullName (ticketThreadAssignedToId th >>= (`Map.lookup` userMap))
     in TicketThreadDto
         { ttId               = fromSqlKey k
         , ttThreadTypeId     = fromSqlKey <$> ticketThreadThreadTypeId th

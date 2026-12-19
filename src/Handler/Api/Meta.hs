@@ -1,5 +1,7 @@
+{-# LANGUAGE FlexibleContexts  #-}
 {-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes        #-}
 module Handler.Api.Meta
     ( getApiHealthR
     , getApiMetaR
@@ -9,10 +11,76 @@ module Handler.Api.Meta
     , postApiCompaniesR
     ) where
 
+import Auth.RBAC
+import Data.Aeson ((.!=), (.:?), withObject)
+import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
-import Handler.Api.Types
+import Handler.Api.Admin (addressEntityJson, formatAddressSummary, siteLocationRichJson)
 import Import
+
+data CreateCustomerUserReq = CreateCustomerUserReq
+    { ccurEmail           :: Text
+    , ccurFirstName       :: Text
+    , ccurLastName        :: Text
+    , ccurJobTitle        :: Maybe Text
+    , ccurPhone           :: Maybe Text
+    , ccurCompanyId       :: Maybe Int64
+    , ccurSiteLocationIds :: [Int64]
+    }
+
+instance FromJSON CreateCustomerUserReq where
+    parseJSON = withObject "CreateCustomerUserReq" $ \o ->
+        CreateCustomerUserReq
+            <$> o .:  "email"
+            <*> o .:  "firstName"
+            <*> o .:  "lastName"
+            <*> o .:? "jobTitle"
+            <*> o .:? "phone"
+            <*> o .:? "companyId"
+            <*> o .:? "siteLocationIds" .!= []
+
+data CreateCompanyAddressInput = CreateCompanyAddressInput
+    { ccaiLine1      :: Text
+    , ccaiLine2      :: Maybe Text
+    , ccaiCity       :: Text
+    , ccaiState      :: Maybe Text
+    , ccaiPostalCode :: Maybe Text
+    , ccaiCountry    :: Maybe Text
+    , ccaiTimezone   :: Maybe Text
+    }
+
+instance FromJSON CreateCompanyAddressInput where
+    parseJSON = withObject "CreateCompanyAddressInput" $ \o ->
+        CreateCompanyAddressInput
+            <$> o .:  "line1"
+            <*> o .:? "line2"
+            <*> o .:  "city"
+            <*> o .:? "state"
+            <*> o .:? "postalCode"
+            <*> o .:? "country"
+            <*> o .:? "timezone"
+
+data CreateCompanyReq = CreateCompanyReq
+    { ccorName           :: Text
+    , ccorEmail          :: Maybe Text
+    , ccorDetails        :: Maybe Text
+    , ccorIndustry       :: Maybe Text
+    , ccorWebsite        :: Maybe Text
+    , ccorKind           :: Maybe Text
+    , ccorPrimaryAddress :: Maybe CreateCompanyAddressInput
+    }
+
+instance FromJSON CreateCompanyReq where
+    parseJSON = withObject "CreateCompanyReq" $ \o ->
+        CreateCompanyReq
+            <$> o .:  "name"
+            <*> o .:? "email"
+            <*> o .:? "details"
+            <*> o .:? "industry"
+            <*> o .:? "website"
+            <*> o .:? "kind"
+            <*> o .:? "primaryAddress"
 
 getApiHealthR :: Handler Value
 getApiHealthR = do
@@ -25,89 +93,180 @@ getApiHealthR = do
 
 getApiMetaR :: Handler Value
 getApiMetaR = do
-    (statuses, priorities, types, sources, inboxes, threadTypes, users, customers, companies) <- runDB $ do
+    ctx <- requireAuthContext
+    let canSeeCustomers = hasPerm "tickets.view_all" ctx || hasPerm "customers.manage" ctx
+
+    (statuses, priorities, types, sources, inboxes, threadTypes, sitesJson, compsJson, agentsJson, customersJson) <- runDB $ do
         ss <- selectList [] [Asc TicketStatusDisplayOrder, Asc TicketStatusId]
         ps <- selectList [] [Asc TicketPriorityDisplayOrder, Asc TicketPriorityId]
         ts <- selectList [] [Asc TicketTypeDisplayOrder, Asc TicketTypeId]
         srcs <- selectList [] [Asc TicketSourceId]
         ibs <- selectList [] [Asc InboxId]
         tts <- selectList [] [Asc ThreadTypeId]
-        us <- selectList [] [Asc UserId]
-        cs <- selectList [] [Asc CustomerLastName, Asc CustomerFirstName, Asc CustomerId]
+        sites <- selectList [SiteLocationIsActive ==. True] [Asc SiteLocationName, Asc SiteLocationId]
         comps <- selectList [] [Asc CompanyName, Asc CompanyId]
-        return (ss, ps, ts, srcs, ibs, tts, us, cs, comps)
+        addrs <- selectList [] []
+        roles <- selectList [] []
+        users <- selectList [UserIsActive ==. True] [Asc UserLastName, Asc UserFirstName, Asc UserId]
+
+        let compMap = Map.fromList [(entityKey c, entityVal c) | c <- comps]
+            addrMap = Map.fromList [(entityKey a, entityVal a) | a <- addrs]
+            roleMap = Map.fromList [(entityKey r, entityVal r) | r <- roles]
+            isCustomerUser u = fmap roleCode (Map.lookup (userRoleId u) roleMap) == Just "customer"
+            staffUsers = filter (not . isCustomerUser . entityVal) users
+            custUsers  = if canSeeCustomers then filter (isCustomerUser . entityVal) users else []
+
+            sJson = map (\s -> siteLocationRichJson s compMap addrMap) sites
+            cJson = map (\c -> companyMetaJson c addrMap) comps
+            aJson = map (\u -> userLookupJson u roleMap compMap) staffUsers
+            uJson = map (\u -> userLookupJson u roleMap compMap) custUsers
+
+        return (ss, ps, ts, srcs, ibs, tts, sJson, cJson, aJson, uJson)
 
     returnJson $ object
-        [ "statuses"    .= map statusJson statuses
-        , "priorities"  .= map priorityJson priorities
-        , "types"       .= map ticketTypeJson types
-        , "sources"     .= map sourceJson sources
-        , "inboxes"     .= map inboxJson inboxes
-        , "threadTypes" .= map threadTypeJson threadTypes
-        , "agents"      .= map agentJson users
-        , "customers"   .= map customerJson customers
-        , "companies"   .= map companyJson companies
+        [ "statuses"      .= map statusJson statuses
+        , "priorities"    .= map priorityJson priorities
+        , "types"         .= map ticketTypeJson types
+        , "sources"       .= map sourceJson sources
+        , "inboxes"       .= map inboxJson inboxes
+        , "threadTypes"   .= map threadTypeJson threadTypes
+        , "siteLocations" .= sitesJson
+        , "companies"     .= compsJson
+        , "agents"        .= agentsJson
+        , "customers"     .= customersJson
         ]
 
 getApiCustomersR :: Handler Value
 getApiCustomersR = do
-    customers <- runDB $ selectList [] [Asc CustomerLastName, Asc CustomerFirstName, Asc CustomerId]
-    returnJson $ object [ "items" .= map customerJson customers ]
+    void $ requireAnyPermission ["customers.manage", "tickets.view_all"]
+    items <- runDB $ do
+        mCustRole <- getBy (UniqueRoleCode "customer")
+        case mCustRole of
+            Nothing -> return []
+            Just (Entity custRid _) -> do
+                roleMap <- entityMap <$> selectList [] []
+                compMap <- entityMap <$> selectList [] []
+                users   <- selectList [UserRoleId ==. custRid] [Asc UserLastName, Asc UserFirstName, Asc UserId]
+                return $ map (\u -> userLookupJson u roleMap compMap) users
+    returnJson $ object [ "items" .= items ]
 
 postApiCustomersR :: Handler Value
 postApiCustomersR = do
-    req <- requireCheckJsonBody :: Handler CreateCustomerReq
-    let emailClean = nonEmptyTrim (ccrEmail req)
-        firstClean = nonEmptyTrim (ccrFirstName req)
-        lastClean  = nonEmptyTrim (ccrLastName req)
-    when (isNothing emailClean && isNothing firstClean && isNothing lastClean) $
+    void $ requirePermission "customers.manage"
+    req <- requireCheckJsonBody :: Handler CreateCustomerUserReq
+    let emailClean = T.toLower $ T.strip (ccurEmail req)
+        firstClean = T.strip (ccurFirstName req)
+        lastClean  = T.strip (ccurLastName req)
+    when (T.null emailClean || not ("@" `T.isInfixOf` emailClean) || T.null firstClean) $
         sendStatusJSON status400 $ object
-            [ "errors" .= (["Provide at least a customer name or email address."] :: [Text]) ]
+            [ "errors" .= (["Customer first name and valid email address are required."] :: [Text]) ]
+
     now <- liftIO getCurrentTime
-    ent <- runDB $ insertEntity Customer
-        { customerEmail     = emailClean
-        , customerFirstName = firstClean
-        , customerLastName  = lastClean
-        , customerJobTitle  = nonEmptyTrim (ccrJobTitle req)
-        , customerCompanyId = toSqlKey <$> ccrCompanyId req
-        , customerPhone     = nonEmptyTrim (ccrPhone req)
-        , customerMobile    = nonEmptyTrim (ccrMobile req)
-        , customerAddress   = nonEmptyTrim (ccrAddress req)
-        , customerCreatedAt = now
-        , customerUpdatedAt = now
-        }
-    sendStatusJSON status201 $ object [ "data" .= customerJson ent ]
+    res <- runDB $ do
+        mDup <- getBy (UniqueUserEmail emailClean)
+        case mDup of
+            Just _ -> return $ Left (status409, "A user with this email already exists." :: Text)
+            Nothing -> do
+                mCustRole <- getBy (UniqueRoleCode "customer")
+                case mCustRole of
+                    Nothing -> return $ Left (status400, "Customer role is not configured.")
+                    Just (Entity custRid _) -> do
+                        ent@(Entity uid _) <- insertEntity User
+                            { userIdent     = emailClean
+                            , userEmail     = emailClean
+                            , userFirstName = firstClean
+                            , userLastName  = lastClean
+                            , userJobTitle  = nonEmptyTrim (ccurJobTitle req)
+                            , userPhone     = nonEmptyTrim (ccurPhone req)
+                            , userMobile    = Nothing
+                            , userAvatarUrl = Nothing
+                            , userPassword  = Nothing
+                            , userRoleId    = custRid
+                            , userCompanyId = toSqlKey <$> ccurCompanyId req
+                            , userAddressId = Nothing
+                            , userIsActive  = True
+                            , userCreatedAt = now
+                            , userUpdatedAt = now
+                            }
+                        let siteIds = ordNub (ccurSiteLocationIds req)
+                        forM_ (zip ([0 :: Int ..]) siteIds) $ \(idx, sid) -> do
+                            let sk = toSqlKey sid :: SiteLocationId
+                            mS <- get sk
+                            when (isJust mS) $
+                                void $ insertBy (UserSiteLocation uid sk (idx == 0))
+                        roleMap <- entityMap <$> selectList [] []
+                        compMap <- entityMap <$> selectList [] []
+                        return $ Right (userLookupJson ent roleMap compMap)
+
+    case res of
+        Left (st, errMsg) -> sendStatusJSON st $ object [ "errors" .= ([errMsg] :: [Text]) ]
+        Right val         -> sendStatusJSON status201 $ object [ "data" .= val ]
 
 getApiCompaniesR :: Handler Value
 getApiCompaniesR = do
-    companies <- runDB $ selectList [] [Asc CompanyName, Asc CompanyId]
-    returnJson $ object [ "items" .= map companyJson companies ]
+    void $ requireAuthContext
+    items <- runDB $ do
+        comps   <- selectList [] [Asc CompanyName, Asc CompanyId]
+        addrMap <- entityMap <$> selectList [] []
+        return $ map (\c -> companyMetaJson c addrMap) comps
+    returnJson $ object [ "items" .= items ]
 
 postApiCompaniesR :: Handler Value
 postApiCompaniesR = do
+    void $ requirePermission "sites.manage"
     req <- requireCheckJsonBody :: Handler CreateCompanyReq
     let cleanName = T.strip (ccorName req)
     when (T.null cleanName) $
         sendStatusJSON status400 $ object
             [ "errors" .= (["Company name is required."] :: [Text]) ]
+
     now <- liftIO getCurrentTime
-    ent <- runDB $ insertEntity Company
-        { companyName      = cleanName
-        , companyEmail     = nonEmptyTrim (ccorEmail req)
-        , companyDetails   = nonEmptyTrim (ccorDetails req)
-        , companyIndustry  = nonEmptyTrim (ccorIndustry req)
-        , companyWebsite   = nonEmptyTrim (ccorWebsite req)
-        , companyKind      = nonEmptyTrim (ccorKind req)
-        , companyCreatedAt = now
-        , companyUpdatedAt = now
-        }
-    sendStatusJSON status201 $ object [ "data" .= companyJson ent ]
+    res <- runDB $ do
+        mDup <- getBy (UniqueCompanyName cleanName)
+        case mDup of
+            Just _ -> return $ Left (status409, "A company with this name already exists." :: Text)
+            Nothing -> do
+                mAddrEnt <- case ccorPrimaryAddress req of
+                    Nothing -> return Nothing
+                    Just ai -> do
+                        aid <- insert Address
+                            { addressLine1      = T.strip (ccaiLine1 ai)
+                            , addressLine2      = nonEmptyTrim (ccaiLine2 ai)
+                            , addressCity       = T.strip (ccaiCity ai)
+                            , addressState      = nonEmptyTrim (ccaiState ai)
+                            , addressPostalCode = nonEmptyTrim (ccaiPostalCode ai)
+                            , addressCountry    = fromMaybe "US" (nonEmptyTrim (ccaiCountry ai))
+                            , addressTimezone   = fromMaybe "UTC" (nonEmptyTrim (ccaiTimezone ai))
+                            , addressCreatedAt  = now
+                            , addressUpdatedAt  = now
+                            }
+                        fmap (Entity aid) <$> get aid
+                ent <- insertEntity Company
+                    { companyName             = cleanName
+                    , companyEmail            = nonEmptyTrim (ccorEmail req)
+                    , companyDetails          = nonEmptyTrim (ccorDetails req)
+                    , companyIndustry         = nonEmptyTrim (ccorIndustry req)
+                    , companyWebsite          = nonEmptyTrim (ccorWebsite req)
+                    , companyKind             = nonEmptyTrim (ccorKind req)
+                    , companyPrimaryAddressId = entityKey <$> mAddrEnt
+                    , companyCreatedAt        = now
+                    , companyUpdatedAt        = now
+                    }
+                let addrMap = maybe Map.empty (\(Entity k v) -> Map.singleton k v) mAddrEnt
+                return $ Right (companyMetaJson ent addrMap)
+
+    case res of
+        Left (st, errMsg) -> sendStatusJSON st $ object [ "errors" .= ([errMsg] :: [Text]) ]
+        Right val         -> sendStatusJSON status201 $ object [ "data" .= val ]
 
 nonEmptyTrim :: Maybe Text -> Maybe Text
 nonEmptyTrim Nothing = Nothing
 nonEmptyTrim (Just t) =
     let s = T.strip t
     in if T.null s then Nothing else Just s
+
+entityMap :: Ord (Key a) => [Entity a] -> Map (Key a) a
+entityMap ents = Map.fromList [(entityKey e, entityVal e) | e <- ents]
 
 statusJson :: Entity TicketStatus -> Value
 statusJson (Entity k v) = object
@@ -154,30 +313,30 @@ threadTypeJson (Entity k v) = object
     , "isDefaultVisible" .= threadTypeIsDefaultVisible v
     ]
 
-agentJson :: Entity User -> Value
-agentJson (Entity k v) = object
-    [ "id"    .= fromSqlKey k
-    , "name"  .= formatUserName v
-    , "email" .= userEmail v
-    , "role"  .= userRole v
+userLookupJson :: Entity User -> Map RoleId Role -> Map CompanyId Company -> Value
+userLookupJson (Entity k v) roleMap compMap = object
+    [ "id"          .= fromSqlKey k
+    , "name"        .= formatFullName v
+    , "firstName"   .= userFirstName v
+    , "lastName"    .= userLastName v
+    , "email"       .= userEmail v
+    , "jobTitle"    .= userJobTitle v
+    , "role"        .= fmap roleName (Map.lookup (userRoleId v) roleMap)
+    , "roleCode"    .= fmap roleCode (Map.lookup (userRoleId v) roleMap)
+    , "companyId"   .= (fromSqlKey <$> userCompanyId v)
+    , "companyName" .= fmap companyName (userCompanyId v >>= (`Map.lookup` compMap))
     ]
 
-customerJson :: Entity Customer -> Value
-customerJson (Entity k v) = object
-    [ "id"        .= fromSqlKey k
-    , "name"      .= formatCustomerName v
-    , "firstName" .= customerFirstName v
-    , "lastName"  .= customerLastName v
-    , "email"     .= customerEmail v
-    , "jobTitle"  .= customerJobTitle v
-    , "companyId" .= (fromSqlKey <$> customerCompanyId v)
-    ]
-
-companyJson :: Entity Company -> Value
-companyJson (Entity k v) = object
-    [ "id"       .= fromSqlKey k
-    , "name"     .= companyName v
-    , "email"    .= companyEmail v
-    , "industry" .= companyIndustry v
-    , "website"  .= companyWebsite v
-    ]
+companyMetaJson :: Entity Company -> Map AddressId Address -> Value
+companyMetaJson (Entity k v) addrMap =
+    let mAddr = companyPrimaryAddressId v >>= (\aid -> fmap (Entity aid) (Map.lookup aid addrMap))
+    in object
+        [ "id"             .= fromSqlKey k
+        , "name"           .= companyName v
+        , "email"          .= companyEmail v
+        , "industry"       .= companyIndustry v
+        , "website"        .= companyWebsite v
+        , "kind"           .= companyKind v
+        , "primaryAddress" .= fmap addressEntityJson mAddr
+        , "addressSummary" .= fmap (formatAddressSummary . entityVal) mAddr
+        ]

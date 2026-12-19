@@ -2,8 +2,11 @@
 {-# LANGUAGE OverloadedStrings #-}
 module Handler.Home
     ( getHomeR
+    , getLoginPageR
+    , getSignupPageR
     , getTicketsPageR
     , getCalendarPageR
+    , getAdminPageR
     ) where
 
 import qualified Data.Text as T
@@ -58,8 +61,17 @@ getHomeR = do
             , "</main></div></body></html>"
             ]
 
+getLoginPageR :: Handler Html
+getLoginPageR = getHomeR
+
+getSignupPageR :: Handler Html
+getSignupPageR = getHomeR
+
 getTicketsPageR :: Handler Html
 getTicketsPageR = getHomeR
 
 getCalendarPageR :: Handler Html
 getCalendarPageR = getHomeR
+
+getAdminPageR :: Handler Html
+getAdminPageR = getHomeR

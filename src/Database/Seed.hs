@@ -9,7 +9,7 @@ import ClassyPrelude.Yesod
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Model
-import System.Environment (lookupEnv)
+import qualified System.Environment as Env
 
 -- | Idempotently populate reference lookup tables, RBAC roles & permissions,
 -- primary Company + Address + SiteLocations, and the bootstrap Admin user.
@@ -160,8 +160,8 @@ seedBootstrapAdmin roleMap companyId hqSiteId =
     case Map.lookup "admin" roleMap of
         Nothing -> return ()
         Just adminRoleId -> do
-            envEmail <- liftIO $ lookupEnv "YESOD_ADMIN_EMAIL"
-            envPass  <- liftIO $ lookupEnv "YESOD_ADMIN_PASSWORD"
+            envEmail <- liftIO $ Env.lookupEnv "YESOD_ADMIN_EMAIL"
+            envPass  <- liftIO $ Env.lookupEnv "YESOD_ADMIN_PASSWORD"
             let adminEmail = T.toLower $ T.strip $ maybe "admin@simpletickets.local" pack envEmail
                 adminPass  = maybe "Admin12345!" pack envPass
             mExisting <- getBy (UniqueUserEmail adminEmail)

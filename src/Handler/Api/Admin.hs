@@ -28,6 +28,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Import
+import Network.HTTP.Types.Status (Status)
 
 data AddressInput = AddressInput
     { aiLine1      :: Text

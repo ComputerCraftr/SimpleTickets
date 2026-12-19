@@ -42,6 +42,8 @@ import System.Log.FastLogger                (defaultBufSize, newStdoutLoggerSet,
 
 import Handler.Common
 import Handler.Home
+import Handler.Api.Auth
+import Handler.Api.Admin
 import Handler.Api.Meta
 import Handler.Api.Tickets
 import Handler.Api.Stats

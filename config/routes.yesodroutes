@@ -8,15 +8,41 @@
 
 -- Vue 3 SPA entry routes
 /         HomeR         GET
+/login    LoginPageR    GET
+/signup   SignupPageR   GET
 /tickets  TicketsPageR  GET
 /calendar CalendarPageR GET
+/admin    AdminPageR    GET
 
--- JSON REST API
-/api/health                    ApiHealthR        GET
+-- Public Health, Auth & Site Locations Lookup
+/api/health                ApiHealthR              GET
+/api/site-locations        ApiSiteLocationsR       GET
+/api/auth/signup           ApiAuthSignupR          POST
+/api/auth/login            ApiAuthLoginR           POST
+/api/auth/logout           ApiAuthLogoutR          POST
+/api/auth/me               ApiAuthMeR              GET
+/api/auth/impersonate/stop ApiAuthImpersonateStopR POST
+
+-- Authenticated Ticketing & Lookup APIs
 /api/meta                      ApiMetaR          GET
 /api/tickets                   ApiTicketsR       GET POST
 /api/tickets/#TicketId         ApiTicketR        GET PATCH DELETE
 /api/tickets/#TicketId/threads ApiTicketThreadsR POST
-/api/stats/calendar            ApiStatsCalendarR GET
 /api/customers                 ApiCustomersR     GET POST
 /api/companies                 ApiCompaniesR     GET POST
+
+-- Reporting & Calendar Statistics (reports.view)
+/api/stats/calendar    ApiStatsCalendarR   GET
+/api/stats/reports     ApiStatsReportsR    GET
+/api/stats/reports/csv ApiStatsReportsCsvR GET
+
+-- Admin Accounts, Roles, Companies, Sites & Impersonation
+/api/admin/users                          ApiAdminUsersR           GET POST
+/api/admin/users/#UserId                  ApiAdminUserR            PATCH
+/api/admin/roles                          ApiAdminRolesR           GET
+/api/admin/roles/#RoleId/permissions      ApiAdminRolePermissionsR PATCH
+/api/admin/site-locations                 ApiAdminSiteLocationsR   GET POST
+/api/admin/site-locations/#SiteLocationId ApiAdminSiteLocationR    PATCH
+/api/admin/companies/#CompanyId           ApiAdminCompanyR         PATCH
+/api/admin/impersonate                    ApiAdminImpersonateR     POST
+/api/admin/impersonation-logs             ApiAdminImpersonationLogsR GET

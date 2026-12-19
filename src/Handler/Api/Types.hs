@@ -12,60 +12,68 @@ module Handler.Api.Types
     , CreateTicketReq (..)
     , UpdateTicketReq (..)
     , CreateThreadReq (..)
-    , CreateCustomerReq (..)
-    , CreateCompanyReq (..)
     , CalendarDayStatDto (..)
     , CalendarSummaryDto (..)
     , CalendarStatsDto (..)
-    , formatCustomerName
-    , formatUserName
     ) where
 
 import Data.Aeson ((.!=), (.:?), withObject)
-import qualified Data.Text as T
 import Import
 
 data TicketSummaryDto = TicketSummaryDto
-    { tsId             :: Int64
-    , tsSubject        :: Text
-    , tsCreatedAt      :: UTCTime
-    , tsUpdatedAt      :: UTCTime
-    , tsCustomerId     :: Maybe Int64
-    , tsCustomerName   :: Maybe Text
-    , tsCustomerEmail  :: Maybe Text
-    , tsAssignedToId   :: Maybe Int64
-    , tsAssignedToName :: Maybe Text
-    , tsStatusId       :: Maybe Int64
-    , tsStatusCode     :: Maybe Text
-    , tsStatusName     :: Maybe Text
-    , tsStatusColor    :: Maybe Text
-    , tsPriorityId     :: Maybe Int64
-    , tsPriorityName   :: Maybe Text
-    , tsPriorityColor  :: Maybe Text
-    , tsInboxId        :: Maybe Int64
-    , tsInboxName      :: Maybe Text
+    { tsId                 :: Int64
+    , tsSubject            :: Text
+    , tsCreatedAt          :: UTCTime
+    , tsUpdatedAt          :: UTCTime
+    , tsRequesterId        :: Maybe Int64
+    , tsCustomerName       :: Maybe Text
+    , tsCustomerEmail      :: Maybe Text
+    , tsCompanyId          :: Maybe Int64
+    , tsCompanyName        :: Maybe Text
+    , tsSiteLocationId     :: Maybe Int64
+    , tsSiteLocationCode   :: Maybe Text
+    , tsSiteLocationName   :: Maybe Text
+    , tsSiteAddressSummary :: Maybe Text
+    , tsAssignedToId       :: Maybe Int64
+    , tsAssignedToName     :: Maybe Text
+    , tsStatusId           :: Maybe Int64
+    , tsStatusCode         :: Maybe Text
+    , tsStatusName         :: Maybe Text
+    , tsStatusColor        :: Maybe Text
+    , tsPriorityId         :: Maybe Int64
+    , tsPriorityName       :: Maybe Text
+    , tsPriorityColor      :: Maybe Text
+    , tsInboxId            :: Maybe Int64
+    , tsInboxName          :: Maybe Text
     } deriving (Show, Eq)
 
 instance ToJSON TicketSummaryDto where
     toJSON TicketSummaryDto {..} = object
-        [ "id"             .= tsId
-        , "subject"        .= tsSubject
-        , "createdAt"      .= tsCreatedAt
-        , "updatedAt"      .= tsUpdatedAt
-        , "customerId"     .= tsCustomerId
-        , "customerName"   .= tsCustomerName
-        , "customerEmail"  .= tsCustomerEmail
-        , "assignedToId"   .= tsAssignedToId
-        , "assignedToName" .= tsAssignedToName
-        , "statusId"       .= tsStatusId
-        , "statusCode"     .= tsStatusCode
-        , "statusName"     .= tsStatusName
-        , "statusColor"    .= tsStatusColor
-        , "priorityId"     .= tsPriorityId
-        , "priorityName"   .= tsPriorityName
-        , "priorityColor"  .= tsPriorityColor
-        , "inboxId"        .= tsInboxId
-        , "inboxName"      .= tsInboxName
+        [ "id"                 .= tsId
+        , "subject"            .= tsSubject
+        , "createdAt"          .= tsCreatedAt
+        , "updatedAt"          .= tsUpdatedAt
+        , "requesterId"        .= tsRequesterId
+        , "customerId"         .= tsRequesterId
+        , "customerName"       .= tsCustomerName
+        , "customerEmail"      .= tsCustomerEmail
+        , "companyId"          .= tsCompanyId
+        , "companyName"        .= tsCompanyName
+        , "siteLocationId"     .= tsSiteLocationId
+        , "siteLocationCode"   .= tsSiteLocationCode
+        , "siteLocationName"   .= tsSiteLocationName
+        , "siteAddressSummary" .= tsSiteAddressSummary
+        , "assignedToId"       .= tsAssignedToId
+        , "assignedToName"     .= tsAssignedToName
+        , "statusId"           .= tsStatusId
+        , "statusCode"         .= tsStatusCode
+        , "statusName"         .= tsStatusName
+        , "statusColor"        .= tsStatusColor
+        , "priorityId"         .= tsPriorityId
+        , "priorityName"       .= tsPriorityName
+        , "priorityColor"      .= tsPriorityColor
+        , "inboxId"            .= tsInboxId
+        , "inboxName"          .= tsInboxName
         ]
 
 data TicketDetailCoreDto = TicketDetailCoreDto
@@ -87,9 +95,16 @@ instance ToJSON TicketDetailCoreDto where
             , "subject"            .= tsSubject
             , "createdAt"          .= tsCreatedAt
             , "updatedAt"          .= tsUpdatedAt
-            , "customerId"         .= tsCustomerId
+            , "requesterId"        .= tsRequesterId
+            , "customerId"         .= tsRequesterId
             , "customerName"       .= tsCustomerName
             , "customerEmail"      .= tsCustomerEmail
+            , "companyId"          .= tsCompanyId
+            , "companyName"        .= tsCompanyName
+            , "siteLocationId"     .= tsSiteLocationId
+            , "siteLocationCode"   .= tsSiteLocationCode
+            , "siteLocationName"   .= tsSiteLocationName
+            , "siteAddressSummary" .= tsSiteAddressSummary
             , "assignedToId"       .= tsAssignedToId
             , "assignedToName"     .= tsAssignedToName
             , "statusId"           .= tsStatusId
@@ -204,10 +219,12 @@ instance FromJSON CreateAttachmentReq where
 data CreateTicketReq = CreateTicketReq
     { ctrSubject            :: Text
     , ctrBody               :: Maybe Text
-    , ctrCustomerId         :: Maybe Int64
+    , ctrRequesterId        :: Maybe Int64
     , ctrCustomerFirstName  :: Maybe Text
     , ctrCustomerLastName   :: Maybe Text
     , ctrCustomerEmail      :: Maybe Text
+    , ctrCompanyId          :: Maybe Int64
+    , ctrSiteLocationId     :: Maybe Int64
     , ctrInboxId            :: Maybe Int64
     , ctrPriorityId         :: Maybe Int64
     , ctrStatusId           :: Maybe Int64
@@ -222,14 +239,18 @@ data CreateTicketReq = CreateTicketReq
     } deriving (Show, Eq)
 
 instance FromJSON CreateTicketReq where
-    parseJSON = withObject "CreateTicketReq" $ \o ->
+    parseJSON = withObject "CreateTicketReq" $ \o -> do
+        mReqId  <- o .:? "requesterId"
+        mCustId <- o .:? "customerId"
         CreateTicketReq
             <$> o .:  "subject"
             <*> o .:? "body"
-            <*> o .:? "customerId"
+            <*> pure (mReqId <|> mCustId)
             <*> o .:? "customerFirstName"
             <*> o .:? "customerLastName"
             <*> o .:? "customerEmail"
+            <*> o .:? "companyId"
+            <*> o .:? "siteLocationId"
             <*> o .:? "inboxId"
             <*> o .:? "priorityId"
             <*> o .:? "statusId"
@@ -244,6 +265,7 @@ instance FromJSON CreateTicketReq where
 
 data UpdateTicketReq = UpdateTicketReq
     { utrSubject            :: Maybe Text
+    , utrSiteLocationId     :: Maybe (Maybe Int64)
     , utrStatusId           :: Maybe Int64
     , utrPriorityId         :: Maybe Int64
     , utrTypeId             :: Maybe Int64
@@ -259,6 +281,7 @@ instance FromJSON UpdateTicketReq where
     parseJSON = withObject "UpdateTicketReq" $ \o ->
         UpdateTicketReq
             <$> o .:? "subject"
+            <*> o .:? "siteLocationId"
             <*> o .:? "statusId"
             <*> o .:? "priorityId"
             <*> o .:? "typeId"
@@ -270,14 +293,12 @@ instance FromJSON UpdateTicketReq where
             <*> o .:? "tags"
 
 data CreateThreadReq = CreateThreadReq
-    { cthrBody                :: Text
-    , cthrThreadTypeId        :: Maybe Int64
-    , cthrThreadTypeName      :: Maybe Text
-    , cthrStatusId            :: Maybe Int64
-    , cthrAssignedToId        :: Maybe Int64
-    , cthrCreatedByCustomerId :: Maybe Int64
-    , cthrCreatedByUserId     :: Maybe Int64
-    , cthrAttachments         :: [CreateAttachmentReq]
+    { cthrBody           :: Text
+    , cthrThreadTypeId   :: Maybe Int64
+    , cthrThreadTypeName :: Maybe Text
+    , cthrStatusId       :: Maybe Int64
+    , cthrAssignedToId   :: Maybe Int64
+    , cthrAttachments    :: [CreateAttachmentReq]
     } deriving (Show, Eq)
 
 instance FromJSON CreateThreadReq where
@@ -288,51 +309,7 @@ instance FromJSON CreateThreadReq where
             <*> o .:? "threadTypeName"
             <*> o .:? "statusId"
             <*> o .:? "assignedToId"
-            <*> o .:? "createdByCustomerId"
-            <*> o .:? "createdByUserId"
             <*> o .:? "attachments" .!= []
-
-data CreateCustomerReq = CreateCustomerReq
-    { ccrEmail     :: Maybe Text
-    , ccrFirstName :: Maybe Text
-    , ccrLastName  :: Maybe Text
-    , ccrJobTitle  :: Maybe Text
-    , ccrCompanyId :: Maybe Int64
-    , ccrPhone     :: Maybe Text
-    , ccrMobile    :: Maybe Text
-    , ccrAddress   :: Maybe Text
-    } deriving (Show, Eq)
-
-instance FromJSON CreateCustomerReq where
-    parseJSON = withObject "CreateCustomerReq" $ \o ->
-        CreateCustomerReq
-            <$> o .:? "email"
-            <*> o .:? "firstName"
-            <*> o .:? "lastName"
-            <*> o .:? "jobTitle"
-            <*> o .:? "companyId"
-            <*> o .:? "phone"
-            <*> o .:? "mobile"
-            <*> o .:? "address"
-
-data CreateCompanyReq = CreateCompanyReq
-    { ccorName     :: Text
-    , ccorEmail    :: Maybe Text
-    , ccorDetails  :: Maybe Text
-    , ccorIndustry :: Maybe Text
-    , ccorWebsite  :: Maybe Text
-    , ccorKind     :: Maybe Text
-    } deriving (Show, Eq)
-
-instance FromJSON CreateCompanyReq where
-    parseJSON = withObject "CreateCompanyReq" $ \o ->
-        CreateCompanyReq
-            <$> o .:  "name"
-            <*> o .:? "email"
-            <*> o .:? "details"
-            <*> o .:? "industry"
-            <*> o .:? "website"
-            <*> o .:? "kind"
 
 data CalendarDayStatDto = CalendarDayStatDto
     { cdsDate                  :: Text
@@ -392,17 +369,3 @@ instance ToJSON CalendarStatsDto where
         , "summary"   .= cstSummary
         , "days"      .= cstDays
         ]
-
-formatCustomerName :: Customer -> Text
-formatCustomerName c =
-    let full = T.strip $ T.unwords $ catMaybes [customerFirstName c, customerLastName c]
-    in if not (T.null full)
-        then full
-        else fromMaybe "Unnamed Customer" (customerEmail c)
-
-formatUserName :: User -> Text
-formatUserName u =
-    let full = T.strip $ T.unwords $ catMaybes [userFirstName u, userLastName u]
-    in if not (T.null full)
-        then full
-        else fromMaybe (userIdent u) (userEmail u)
