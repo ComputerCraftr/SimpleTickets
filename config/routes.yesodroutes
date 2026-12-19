@@ -1,14 +1,22 @@
--- By default this file is used by `parseRoutesFile` in Foundation.hs
--- Syntax for this file here: https://www.yesodweb.com/book/routing-and-handlers
+-- Routes for SimpleTickets
 
 /static StaticR Static appStatic
 /auth   AuthR   Auth   getAuth
 
 /favicon.ico FaviconR GET
-/robots.txt RobotsR GET
+/robots.txt  RobotsR  GET
 
-/ HomeR GET POST
+-- Vue 3 SPA entry routes
+/         HomeR         GET
+/tickets  TicketsPageR  GET
+/calendar CalendarPageR GET
 
-/comments CommentR POST
-
-/profile ProfileR GET
+-- JSON REST API
+/api/health                    ApiHealthR        GET
+/api/meta                      ApiMetaR          GET
+/api/tickets                   ApiTicketsR       GET POST
+/api/tickets/#TicketId         ApiTicketR        GET PATCH DELETE
+/api/tickets/#TicketId/threads ApiTicketThreadsR POST
+/api/stats/calendar            ApiStatsCalendarR GET
+/api/customers                 ApiCustomersR     GET POST
+/api/companies                 ApiCompaniesR     GET POST
