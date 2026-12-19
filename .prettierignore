@@ -1,0 +1,9 @@
+.stack-work/
+dist-newstyle/
+frontend/node_modules/
+frontend/package-lock.json
+frontend/dist/
+frontend/coverage/
+static/dist/
+stack.yaml.lock
+*.cabal
