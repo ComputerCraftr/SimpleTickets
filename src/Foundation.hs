@@ -131,18 +131,27 @@ instance YesodAuth App where
             x <- getBy $ UniqueUser $ credsIdent creds
             case x of
                 Just (Entity uid _) -> return $ Authenticated uid
-                Nothing -> Authenticated <$> insert User
-                    { userIdent     = credsIdent creds
-                    , userEmail     = Nothing
-                    , userFirstName = Nothing
-                    , userLastName  = Nothing
-                    , userRole      = "Agent"
-                    , userState     = "active"
-                    , userAvatarUrl = Nothing
-                    , userPassword  = Nothing
-                    , userCreatedAt = now
-                    , userUpdatedAt = now
-                    }
+                Nothing -> do
+                    mRole <- getBy (UniqueRoleCode "customer")
+                    case mRole of
+                        Nothing -> return $ ServerError "Default customer role missing"
+                        Just (Entity rid _) -> Authenticated <$> insert User
+                            { userIdent     = credsIdent creds
+                            , userEmail     = credsIdent creds
+                            , userFirstName = credsIdent creds
+                            , userLastName  = ""
+                            , userJobTitle  = Nothing
+                            , userPhone     = Nothing
+                            , userMobile    = Nothing
+                            , userAvatarUrl = Nothing
+                            , userPassword  = Nothing
+                            , userRoleId    = rid
+                            , userCompanyId = Nothing
+                            , userAddressId = Nothing
+                            , userIsActive  = True
+                            , userCreatedAt = now
+                            , userUpdatedAt = now
+                            }
 
     authPlugins :: App -> [AuthPlugin App]
     authPlugins app = [authOpenId Claimed []] ++ extraAuthPlugins
