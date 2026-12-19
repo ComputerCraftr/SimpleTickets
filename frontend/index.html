@@ -1,13 +1,51 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="SimpleTickets — Accessible Support Ticket Management & Calendar Statistics" />
-    <title>SimpleTickets</title>
-  </head>
-  <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased">
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
-  </body>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="color-scheme" content="light dark" />
+        <meta name="darkreader-lock" />
+        <meta
+            name="description"
+            content="SimpleTickets — Accessible Support Ticket Management & Calendar Statistics"
+        />
+        <title>SimpleTickets</title>
+    </head>
+    <body class="bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased">
+        <noscript>
+            <div
+                role="alert"
+                style="
+                    margin: 1.5rem auto;
+                    max-width: 42rem;
+                    padding: 1rem 1.25rem;
+                    border: 2px solid #991b1b;
+                    border-radius: 0.5rem;
+                    background-color: #fef2f2;
+                    color: #7f1d1d;
+                    font-family: system-ui, -apple-system, sans-serif;
+                    line-height: 1.5;
+                "
+            >
+                <p style="margin: 0 0 0.5rem 0; font-weight: 700">
+                    JavaScript is required to use SimpleTickets.
+                </p>
+                <p style="margin: 0">
+                    Please enable JavaScript in your browser to search tickets, view responses, and
+                    explore the statistics calendar. For instructions, visit
+                    <a
+                        href="https://www.enable-javascript.com/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style="color: #1e40af; text-decoration: underline; font-weight: 600"
+                    >
+                        https://www.enable-javascript.com/
+                    </a>
+                    .
+                </p>
+            </div>
+        </noscript>
+        <div id="app"></div>
+        <script type="module" src="/src/main.ts"></script>
+    </body>
 </html>

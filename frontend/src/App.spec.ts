@@ -1,40 +1,63 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { axe } from "vitest-axe";
 import App from "./App.vue";
 
 describe("App.vue", () => {
-  beforeEach(() => {
-    document.documentElement.classList.remove("dark");
-    localStorage.clear();
-  });
-
-  it("renders accessible navigation landmarks, toggles theme, and passes WCAG axe audit", async () => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        { path: "/", component: { template: "<h1>Home</h1>" } },
-        { path: "/tickets", component: { template: "<h1>Tickets</h1>" } },
-        { path: "/calendar", component: { template: "<h1>Calendar</h1>" } },
-      ],
+    beforeEach(() => {
+        document.documentElement.classList.remove("dark");
+        document.documentElement.removeAttribute("data-theme");
+        document.documentElement.style.colorScheme = "";
+        document.head.querySelectorAll('meta[name="darkreader-lock"]').forEach((el) => el.remove());
+        localStorage.clear();
     });
-    await router.push("/");
-    await router.isReady();
 
-    const wrapper = mount(App, {
-      attachTo: document.body,
-      global: { plugins: [router] },
+    it("renders accessible navigation landmarks, Dark Reader lock, theme toggle, and passes WCAG axe audit", async () => {
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [
+                { path: "/", component: { template: "<h1>Home</h1>" } },
+                { path: "/tickets", component: { template: "<h1>Tickets</h1>" } },
+                { path: "/calendar", component: { template: "<h1>Calendar</h1>" } },
+            ],
+        });
+        await router.push("/");
+        await router.isReady();
+
+        const wrapper = mount(App, {
+            attachTo: document.body,
+            global: { plugins: [router] },
+        });
+        await flushPromises();
+
+        expect(document.head.querySelector('meta[name="darkreader-lock"]')).not.toBeNull();
+        expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+        expect(document.documentElement.style.colorScheme).toBe("light");
+        expect(await axe(wrapper.element)).toHaveNoViolations();
+
+        const toggleBtn = wrapper.find('button[data-theme-toggle="true"]');
+        expect(toggleBtn.attributes("aria-pressed")).toBe("false");
+        expect(toggleBtn.attributes("aria-label")).toBe("Switch to dark mode");
+
+        await toggleBtn.trigger("click");
+        expect(document.documentElement.classList.contains("dark")).toBe(true);
+        expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+        expect(document.documentElement.style.colorScheme).toBe("dark");
+        expect(toggleBtn.attributes("aria-pressed")).toBe("true");
+        expect(toggleBtn.attributes("aria-label")).toBe("Switch to light mode");
+        expect(await axe(wrapper.element)).toHaveNoViolations();
+
+        wrapper.unmount();
     });
-    await flushPromises();
 
-    expect(await axe(wrapper.element)).toHaveNoViolations();
-
-    const toggleBtn = wrapper.find('button[aria-pressed]');
-    await toggleBtn.trigger("click");
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
-    expect(await axe(wrapper.element)).toHaveNoViolations();
-
-    wrapper.unmount();
-  });
+    it("includes darkreader-lock meta and enable-javascript.com noscript warning in index.html", () => {
+        const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf-8");
+        expect(indexHtml).toContain('<meta name="darkreader-lock" />');
+        expect(indexHtml).toContain('<meta name="color-scheme" content="light dark" />');
+        expect(indexHtml).toContain("<noscript>");
+        expect(indexHtml).toContain("https://www.enable-javascript.com/");
+    });
 });

@@ -12,6 +12,8 @@ spec = withApp $ do
             statusIs 200
             bodyContains "SimpleTickets"
             bodyContains "csrf-header"
+            bodyContains "darkreader-lock"
+            bodyContains "https://www.enable-javascript.com/"
 
         it "serves the SPA shell on /tickets and /calendar" $ do
             get TicketsPageR
