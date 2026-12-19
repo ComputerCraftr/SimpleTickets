@@ -1,11 +1,9 @@
 database:
-  # NOTE: By design, this setting prevents the PGDATABASE environment variable
-  # from affecting test runs, so that we don't accidentally affect the
-  # production database during testing. If you're not concerned about that and
-  # would like to have environment variable overrides, you could instead use
-  # something like:
-  #
-  #   database: "_env:PGDATABASE:my-yesod-project_test"
-  database: my-yesod-project_test
+  user:     "_env:YESOD_PGUSER:simple_tickets"
+  password: "_env:YESOD_PGPASS:simple_tickets"
+  host:     "_env:YESOD_PGHOST:localhost"
+  port:     "_env:YESOD_PGPORT:5432"
+  database: "_env:YESOD_TEST_PGDATABASE:simple_tickets_test"
+  poolsize: "_env:YESOD_PGPOOLSIZE:5"
 
 auth-dummy-login: true

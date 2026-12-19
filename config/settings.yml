@@ -1,0 +1,21 @@
+# Values formatted like "_env:YESOD_ENV_VAR_NAME:default_value" can be overridden by the specified environment variable.
+# See https://github.com/yesodweb/yesod/wiki/Configuration#overriding-configuration-values-with-environment-variables
+
+static-dir:     "_env:YESOD_STATIC_DIR:static"
+host:           "_env:YESOD_HOST:*4" # any IPv4 host
+port:           "_env:YESOD_PORT:3000"
+
+ip-from-header: "_env:YESOD_IP_FROM_HEADER:false"
+
+# Uncomment to set an explicit approot
+#approot:        "_env:YESOD_APPROOT:http://localhost:3000"
+
+database:
+  user:     "_env:YESOD_PGUSER:simple_tickets"
+  password: "_env:YESOD_PGPASS:simple_tickets"
+  host:     "_env:YESOD_PGHOST:localhost"
+  port:     "_env:YESOD_PGPORT:5432"
+  database: "_env:YESOD_PGDATABASE:simple_tickets"
+  poolsize: "_env:YESOD_PGPOOLSIZE:10"
+
+copyright: SimpleTickets

@@ -1,5 +1,5 @@
 {-# LANGUAGE PackageImports #-}
-import "my-yesod-project" Application (develMain)
+import "simple-tickets" Application (develMain)
 import Prelude (IO)
 
 main :: IO ()

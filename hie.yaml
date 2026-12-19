@@ -1,8 +1,8 @@
 cradle:
   stack:
     - path: "./"
-      component: "my-yesod-project:lib"
+      component: "simple-tickets:lib"
     - path: "app"
-      component: "my-yesod-project:exe:my-yesod-project"
+      component: "simple-tickets:exe:simple-tickets"
     - path: "test"
-      component: "my-yesod-project:test:my-yesod-project-test"
+      component: "simple-tickets:test:simple-tickets-test"
