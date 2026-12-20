@@ -63,7 +63,9 @@ cabal.project.local~
 
 # IDE and editor directories
 /.idea/
-/.vscode/
+/.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
 .HTF/
 
 # Local upstream TLS certificates and private keys

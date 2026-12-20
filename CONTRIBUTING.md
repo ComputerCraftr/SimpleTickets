@@ -54,6 +54,12 @@ BREAKING CHANGE: Package renamed from my-yesod-project to simple-tickets.
 
 ---
 
+## VS Code
+
+Open the repository root, install the [recommended extensions](.vscode/extensions.json) and run `npm --prefix frontend ci`. Choose the workspace TypeScript version when prompted. Vue (Official) provides language support, ESLint runs from `frontend`, and Prettier formats Vue and TypeScript. Use the [workspace settings](.vscode/settings.json) to keep formatter choices consistent with CI.
+
+Put `haskell-language-server-wrapper`, Stack and Fourmolu on the PATH visible to VS Code. Run `haskell-language-server-wrapper --project-ghc-version` in the root to check that the project selects GHC 9.10.3. Use an HLS installation built for that compiler. Restart the Haskell extension after changing toolchains.
+
 ## Run the required checks
 
 Use Node.js 26, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3.11 or newer. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.12.0, Hadolint 2.17.0, yamllint 1.38.0, EditorConfig Checker 4.1.0, Ruff 0.17.8 and mypy 2.5.0. The frontend lockfile supplies ESLint, Prettier, markdownlint and the local EditorConfig Checker wrapper. Set `EDITORCONFIG_CHECKER` to use an installed binary.

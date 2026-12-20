@@ -1,0 +1,23 @@
+{
+    "[vue]": {
+        "editor.defaultFormatter": "esbenp.prettier-vscode"
+    },
+    "[typescript]": {
+        "editor.defaultFormatter": "esbenp.prettier-vscode"
+    },
+    "[haskell]": {
+        "editor.defaultFormatter": "haskell.haskell"
+    },
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff"
+    },
+    "prettier.requireConfig": true,
+    "eslint.workingDirectories": ["./frontend"],
+    "eslint.validate": ["javascript", "typescript", "vue"],
+    "js/ts.tsdk.path": "frontend/node_modules/typescript/lib",
+    "js/ts.tsdk.promptToUseWorkspaceVersion": true,
+    "haskell.manageHLS": "PATH",
+    "haskell.formattingProvider": "fourmolu",
+    "haskell.plugin.fourmolu.config.external": true,
+    "ruff.importStrategy": "fromEnvironment"
+}

@@ -4,7 +4,7 @@ set -euo pipefail
 tools=frontend/node_modules/.bin
 npm --prefix frontend run lint
 npm --prefix frontend run format:check
-"$tools/prettier" --check .*.json frontend/eslint.config.js
+"$tools/prettier" --check .*.json .vscode/settings.json .vscode/extensions.json frontend/eslint.config.js
 files() { git ls-files -co --exclude-standard -z -- "$@"; }
 files '*.md' | xargs -0 "$tools/markdownlint-cli2"
 files '*.yaml' '*.yml' | xargs -0 yamllint --strict
