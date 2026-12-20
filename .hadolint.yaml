@@ -1,0 +1,4 @@
+# Follow Debian security updates without freezing individual apt revisions.
+override:
+  info:
+    - DL3008

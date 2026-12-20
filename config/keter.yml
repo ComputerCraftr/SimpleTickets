@@ -50,11 +50,11 @@ stanzas:
       - simple-tickets.local
     actions:
       - host: www.simple-tickets.local
-        # secure: false
-        # port: 80
+      # secure: false
+      # port: 80
 
-    # Uncomment to switch to a non-permanent redirect.
-    # status: 303
+# Uncomment to switch to a non-permanent redirect.
+# status: 303
 
 # Use the following to automatically copy your bundle upon creation via `yesod
 # keter`. Uses `scp` internally, so you can set it to a remote destination

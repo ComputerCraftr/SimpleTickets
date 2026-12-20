@@ -2,13 +2,13 @@
 # See https://github.com/yesodweb/yesod/wiki/Configuration#overriding-configuration-values-with-environment-variables
 
 static-dir:     "_env:YESOD_STATIC_DIR:static"
-host:           "_env:YESOD_HOST:*4" # any IPv4 host
+host:           "_env:YESOD_HOST:*4"  # any IPv4 host
 port:           "_env:YESOD_PORT:3000"
 
 ip-from-header: "_env:YESOD_IP_FROM_HEADER:false"
 
 # Uncomment to set an explicit approot
-#approot:        "_env:YESOD_APPROOT:http://localhost:3000"
+# approot:        "_env:YESOD_APPROOT:http://localhost:3000"
 
 database:
   user:     "_env:YESOD_PGUSER:simple_tickets"
