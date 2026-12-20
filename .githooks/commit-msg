@@ -23,7 +23,7 @@ ERROR: Commit message does not follow Conventional Commits v1.0.0.
   Allowed types: feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert
   Examples:
     feat(tickets): add full-text search endpoint
-    build(haskell)!: upgrade to GHC 9.10.3 and Stackage LTS 24.72
+    build(haskell)!: upgrade to GHC 9.10.3 and Stackage LTS 24.73
 EOF
   exit 1
 fi

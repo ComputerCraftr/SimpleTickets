@@ -43,7 +43,7 @@ git config core.hooksPath .githooks
 Indicate breaking changes with `!` after the type/scope and/or a `BREAKING CHANGE:` footer:
 
 ```text
-build(haskell)!: upgrade to GHC 9.10.3, LTS 24.72, and rename to simple-tickets
+build(haskell)!: upgrade to GHC 9.10.3, LTS 24.73, and rename to simple-tickets
 
 BREAKING CHANGE: Package renamed from my-yesod-project to simple-tickets.
 ```
@@ -56,7 +56,7 @@ BREAKING CHANGE: Package renamed from my-yesod-project to simple-tickets.
 
 ## Run the required checks
 
-Use Node.js 24, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.11.0, Hadolint 2.16.1, yamllint 1.38.0, EditorConfig Checker 4.1.0 and Ruff 0.15.22. The frontend lockfile supplies ESLint, Prettier, markdownlint and the local EditorConfig Checker wrapper. Set `EDITORCONFIG_CHECKER` to use an installed binary.
+Use Node.js 26, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.12.0, Hadolint 2.17.0, yamllint 1.38.0, EditorConfig Checker 4.1.0 and Ruff 0.17.8. The frontend lockfile supplies ESLint, Prettier, markdownlint and the local EditorConfig Checker wrapper. Set `EDITORCONFIG_CHECKER` to use an installed binary.
 
 Run from the checkout root. The integration test starts an isolated PostgreSQL 19 container, uses generated credentials and removes that container and its temporary volume on exit. Never run the test fixtures against an application database. They clear data between examples.
 
@@ -78,7 +78,7 @@ The backend check builds with Stack, runs Hspec and yesod-test, then applies [th
 
 The runtime test checks file ownership and access without the read-only overlay, then starts the server with the Compose restrictions against disposable PostgreSQL. It checks the login page and verifies that a replacement container reuses the private session key.
 
-To generate a separate upstream Yesod scaffold, run `./initialize_project.sh new-directory` from the repository root. BuildKit exports into a new directory without mounting the repository. The upstream scaffold uses its compatible LTS 19.33 snapshot. SimpleTickets itself uses LTS 24.72.
+To generate a separate upstream Yesod scaffold, run `./initialize_project.sh new-directory` from the repository root. BuildKit exports into a new directory without mounting the repository. The upstream scaffold uses its compatible LTS 19.33 snapshot. SimpleTickets itself uses LTS 24.73.
 
 ### Fix formatting and lint errors
 

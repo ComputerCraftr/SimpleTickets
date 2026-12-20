@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Exercise development and production proxies with a disposable upstream."""
 
 import os
@@ -268,12 +267,14 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
         print("Production TLS routing and HSTS passed with a test certificate")
 
         # A forged forwarding header cannot grant access to the admin network.
-        with connect(prod_port) as raw:
-            with context.wrap_socket(raw, server_hostname="example.org") as tls:
-                tls.sendall(
-                    b"GET /api/admin/users HTTP/1.1\r\nHost: example.org\r\nX-Forwarded-For: 192.0.2.5\r\nConnection: close\r\n\r\n"
-                )
-                assert b"403 Forbidden" in tls.recv(4096)
+        with (
+            connect(prod_port) as raw,
+            context.wrap_socket(raw, server_hostname="example.org") as tls,
+        ):
+            tls.sendall(
+                b"GET /api/admin/users HTTP/1.1\r\nHost: example.org\r\nX-Forwarded-For: 192.0.2.5\r\nConnection: close\r\n\r\n"
+            )
+            assert b"403 Forbidden" in tls.recv(4096)
 
         # A client that omits its certificate must not reach the application.
         attempt = subprocess.run(

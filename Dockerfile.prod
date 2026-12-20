@@ -1,6 +1,6 @@
 ARG GHC_VERSION=9.10.3
-ARG NODE_VERSION=24
-ARG LTS_RESOLVER=lts-24.72
+ARG NODE_VERSION=26
+ARG LTS_RESOLVER=lts-24.73
 
 FROM node:${NODE_VERSION}-alpine AS frontend-build
 RUN install -d -o node -g node /app /app/frontend
