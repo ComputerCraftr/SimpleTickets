@@ -17,6 +17,5 @@ chmod 700 /staged/public /staged/proxy /staged/sidecar
 for file in fullchain.pem privkey.pem chain.pem; do
     stage_file "/etc/letsencrypt/live/$DOMAIN_NAME/$file" "/staged/public/$file"
 done
-stage_file /etc/nginx/certs/dhparam.pem /staged/public/dhparam.pem
 for file in ca.crt client.crt client.key; do stage_file "/input/proxy/$file" "/staged/proxy/$file"; done
 for file in ca.crt server.crt server.key; do stage_file "/input/sidecar/$file" "/staged/sidecar/$file"; done

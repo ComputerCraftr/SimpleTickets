@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from nginx_image import NGINX_IMAGE
+
 root = Path.cwd()
 with tempfile.TemporaryDirectory(prefix=".nginx-test.", dir=root) as directory:
     task = Path(directory)
@@ -33,12 +35,6 @@ with tempfile.TemporaryDirectory(prefix=".nginx-test.", dir=root) as directory:
         stderr=subprocess.DEVNULL,
     )
     shutil.copyfile(tls / "fullchain.pem", tls / "chain.pem")
-    subprocess.run(
-        ["openssl", "dhparam", "-dsaparam", "-out", str(tls / "dhparam.pem"), "2048"],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
     upstream = task / "upstream"
     subprocess.run(
         ["scripts/init-upstream-pki.sh"],
@@ -70,6 +66,8 @@ with tempfile.TemporaryDirectory(prefix=".nginx-test.", dir=root) as directory:
         "no-new-privileges",
         "--tmpfs",
         "/tmp:uid=101,gid=101,mode=0700",
+        "-v",
+        f"{root}/config/nginx/encoding.js:/etc/nginx/encoding.js:ro",
         "--entrypoint",
         "nginx",
         "--add-host",
@@ -80,7 +78,7 @@ with tempfile.TemporaryDirectory(prefix=".nginx-test.", dir=root) as directory:
             *base,
             "-v",
             f"{root}/config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro",
-            "nginx:alpine",
+            NGINX_IMAGE,
             "-t",
         ],
         check=True,
@@ -94,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix=".nginx-test.", dir=root) as directory:
             f"{tls}:/etc/nginx/tls:ro",
             "-v",
             f"{upstream}/proxy:/etc/nginx/proxy-tls:ro",
-            "nginx:alpine",
+            NGINX_IMAGE,
             "-t",
         ],
         check=True,

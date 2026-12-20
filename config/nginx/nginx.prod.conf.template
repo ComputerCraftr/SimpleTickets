@@ -1,3 +1,5 @@
+load_module modules/ngx_http_js_module.so;
+
 # ============================================================================
 # SimpleTickets Production Reverse Proxy — CIS NGINX Benchmark v3.1.0 HTTPS
 # ============================================================================
@@ -13,6 +15,22 @@ events {
 }
 
 http {
+    # Apply the protocol policy before SNI selects a virtual server.
+    ssl_protocols TLSv1.3;
+    proxy_ssl_protocols TLSv1.3;
+
+    js_import encoding from /etc/nginx/encoding.js;
+    js_set $asset_encoding encoding.encoding;
+    map "$status:$asset_encoding" $content_encoding {
+        default "";
+        ~^(?:200|206):\.br$ br;
+        ~^(?:200|206):\.gz$ gzip;
+    }
+    map $request_uri $asset_vary {
+        default "";
+        ~^/static/dist/assets/ Accept-Encoding;
+    }
+
     # Only successful static responses get a cache policy. Keep security
     # headers at server scope so every location inherits them.
     map $uri $frontend_cache {
@@ -32,9 +50,10 @@ http {
     # CIS 2.5.1: Hide NGINX version information
     server_tokens off;
 
-    log_format main '$remote_addr - $remote_user [$time_local] "$request" '
-                    '$status $body_bytes_sent "$http_referer" '
-                    '"$http_user_agent" "$http_x_forwarded_for"';
+    log_format main escape=json '{"time":"$time_iso8601","address":"$remote_addr",'
+        '"user":"$remote_user","request":"$request","status":$status,'
+        '"bytes":$body_bytes_sent,"agent":"$http_user_agent",'
+        '"forwarded":"$http_x_forwarded_for","duration":$request_time}';
     access_log /dev/stdout main;
 
     sendfile on;
@@ -50,8 +69,8 @@ http {
     # CIS 5.2.x: Request buffer and payload limits
     client_body_buffer_size 16k;
     client_header_buffer_size 1k;
-    client_max_body_size 10m;
-    large_client_header_buffers 2 1k;
+    client_max_body_size 2m;
+    large_client_header_buffers 4 8k;
 
     # CIS 5.2.4 / 5.2.5: Connection and rate limiting
     limit_conn_zone $binary_remote_addr zone=conn_limit_per_ip:10m;
@@ -59,10 +78,7 @@ http {
     limit_req_zone $binary_remote_addr zone=auth_rate_limit:10m rate=5r/s;
 
     # Compression
-    gzip on;
-    gzip_vary on;
-    gzip_min_length 1024;
-    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
+    gzip off;
 
     upstream yesod_backend {
         server web:3443;
@@ -116,16 +132,7 @@ http {
         ssl_certificate_key /etc/nginx/tls/privkey.pem;
         ssl_trusted_certificate /etc/nginx/tls/chain.pem;
 
-        # CIS 4.1.4: Allow only TLS 1.2 and TLS 1.3
-        ssl_protocols TLSv1.2 TLSv1.3;
-
-        # CIS 4.1.5: Strong AEAD cipher suites & server preference
-        ssl_prefer_server_ciphers on;
-        ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305';
         ssl_ecdh_curve X25519:secp384r1;
-
-        # CIS 4.1.6: Custom Diffie-Hellman parameters (2048-bit+)
-        ssl_dhparam /etc/nginx/tls/dhparam.pem;
 
         # CIS 4.1.7: OCSP stapling
         ssl_stapling on;
@@ -133,8 +140,8 @@ http {
         resolver 1.1.1.1 9.9.9.9 valid=300s;
         resolver_timeout 5s;
 
-        # CIS 4.1.11 / 4.1.12: Disable session tickets & bound SSL session cache
-        ssl_session_tickets off;
+        # CIS 4.1.11: Shared cache rotates session ticket keys
+        ssl_session_tickets on;
         ssl_session_timeout 10m;
         ssl_session_cache shared:SSL:10m;
 
@@ -174,6 +181,7 @@ http {
         error_page 403 = @error_403;
         error_page 404 = @error_404;
         error_page 405 = @error_405;
+        error_page 406 = @error_406;
         error_page 413 = @error_413;
         error_page 429 = @error_429;
         error_page 500 = @error_500;
@@ -184,6 +192,7 @@ http {
         location @error_403 { default_type text/plain; return 403 "Request failed (403).\n"; }
         location @error_404 { default_type text/plain; return 404 "Request failed (404).\n"; }
         location @error_405 { default_type text/plain; return 405 "Request failed (405).\n"; }
+        location @error_406 { default_type text/plain; return 406 "Request failed (406).\n"; }
         location @error_413 { default_type text/plain; return 413 "Request failed (413).\n"; }
         location @error_429 { default_type text/plain; return 429 "Request failed (429).\n"; }
         location @error_500 { default_type text/plain; return 500 "Request failed (500).\n"; }
@@ -193,10 +202,15 @@ http {
 
         root /srv/www;
         add_header Cache-Control $frontend_cache;
+        add_header Content-Encoding $content_encoding;
+        add_header Vary $asset_vary always;
 
         # Content-hashed Vite assets with immutable caching + preserved security headers
+        location ~ ^/static/dist/assets/.*\.(?:br|gz)$ { return 404; }
         location /static/dist/assets/ {
-            try_files $uri =404;
+            js_header_filter encoding.headers;
+            if ($asset_encoding = unacceptable) { return 406; }
+            try_files $uri$asset_encoding =404;
         }
 
         # Only trusted source addresses may reach the administration API.

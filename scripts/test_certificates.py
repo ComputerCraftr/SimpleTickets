@@ -33,7 +33,7 @@ class CertificateTests(unittest.TestCase):
             run.assert_not_called()
             with patch.dict(os.environ, valid | {"CERTBOT_STAGING": "1"}, clear=True):
                 init_letsencrypt.main()
-            self.assertEqual(run.call_count, 2)
+            run.assert_called_once()
             self.assertIn("--staging", run.call_args_list[0].args[0])
 
     def test_private_identities(self) -> None:

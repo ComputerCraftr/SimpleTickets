@@ -1,5 +1,6 @@
 """Exercise development and production proxies with a disposable upstream."""
 
+import json
 import os
 import socket
 import ssl
@@ -12,6 +13,8 @@ import uuid
 from http.client import HTTPResponse
 from pathlib import Path
 from typing import cast
+
+from nginx_image import NGINX_IMAGE
 
 root = Path(__file__).resolve().parent.parent
 name = "simpletickets-check-" + uuid.uuid4().hex[:10]
@@ -72,7 +75,7 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             "web",
             "-p",
             "127.0.0.1::3443",
-            "nginx:alpine",
+            NGINX_IMAGE,
         )
         docker("cp", str(config), name + "-web:/etc/nginx/nginx.conf")
         docker("start", name + "-web")
@@ -94,21 +97,50 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             "-v",
             f"{root}/config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro",
             "-v",
+            f"{root}/config/nginx/encoding.js:/etc/nginx/encoding.js:ro",
+            "-v",
             f"{assets}:/srv/www/static:ro",
             "--network",
             name,
             "-p",
             "127.0.0.1::8080",
-            "nginx:alpine",
+            NGINX_IMAGE,
             "-g",
             "daemon off;",
         )
         docker("start", name + "-proxy")
         port = int(docker("port", name + "-proxy", "8080/tcp").rsplit(":", 1)[1])
         time.sleep(0.5)
+        with connect(port) as unknown:
+            unknown.sendall(
+                b"GET / HTTP/1.1\r\nHost: unknown.example.test\r\nConnection: close\r\n\r\n"
+            )
+            assert unknown.recv(1) == b""
         response = request(port, "/tickets")
         assert response.status == 200 and response.read().decode() == "SPA shell"
-        assert request(port, "/static/dist/assets/missing.js").status == 404
+        for key in (
+            "X-Content-Type-Options",
+            "Content-Security-Policy",
+            "Referrer-Policy",
+        ):
+            assert key in response.headers
+        for path, expected in (
+            ("/static/dist/assets/test.js", 200),
+            ("/static/dist/assets/missing.js", 404),
+            ("/unknown", 404),
+        ):
+            asset_response = request(port, path)
+            assert asset_response.status == expected
+            for key in (
+                "X-Content-Type-Options",
+                "Content-Security-Policy",
+                "Referrer-Policy",
+            ):
+                assert key in asset_response.headers
+            if expected == 404:
+                assert "immutable" not in asset_response.headers.get(
+                    "Cache-Control", ""
+                )
         assert request(port, "/api/csrf").status == 200
         response = request(
             port, "/api/tickets", {"X-CSRF-Token": "test", "X-Forwarded-For": "spoofed"}
@@ -134,8 +166,6 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
 
         certs = Path(directory) / "letsencrypt/live/example.org"
         certs.mkdir(parents=True)
-        dh = Path(directory) / "certs"
-        dh.mkdir()
         subprocess.run(
             [
                 "openssl",
@@ -159,18 +189,6 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             capture_output=True,
         )
         (certs / "chain.pem").write_bytes((certs / "fullchain.pem").read_bytes())
-        subprocess.run(
-            [
-                "openssl",
-                "dhparam",
-                "-dsaparam",
-                "-out",
-                str(dh / "dhparam.pem"),
-                "2048",
-            ],
-            check=True,
-            capture_output=True,
-        )
         pki = Path(directory) / "upstream"
         subprocess.run(
             [str(root / "scripts/init-upstream-pki.sh")],
@@ -206,7 +224,7 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             f"{root}/config/nginx/upstream.conf:/etc/nginx/nginx.conf:ro",
             "-v",
             f"{pki}/sidecar:/etc/nginx/upstream-tls:ro",
-            "nginx:alpine",
+            NGINX_IMAGE,
             "-g",
             "daemon off;",
         )
@@ -221,8 +239,6 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
         certs.chmod(0o755)
         for fixture in certs.iterdir():
             fixture.chmod(0o644)
-        (certs / "dhparam.pem").write_bytes((dh / "dhparam.pem").read_bytes())
-        (certs / "dhparam.pem").chmod(0o644)
         prod.chmod(0o644)
         docker(
             "create",
@@ -246,12 +262,14 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             "-v",
             f"{prod}:/etc/nginx/nginx.conf:ro",
             "-v",
+            f"{root}/config/nginx/encoding.js:/etc/nginx/encoding.js:ro",
+            "-v",
             f"{assets}:/srv/www/static:ro",
             "-v",
             f"{certs}:/etc/nginx/tls:ro",
             "-v",
             f"{pki}/proxy:/etc/nginx/proxy-tls:ro",
-            "nginx:alpine",
+            NGINX_IMAGE,
             "-g",
             "daemon off;",
         )
@@ -272,11 +290,52 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             if not chunk:
                 break
             result += chunk
+        session = tls.session
+        assert tls.version() == "TLSv1.3" and session and session.has_ticket
         tls.close()
+        with (
+            connect(prod_port) as raw,
+            context.wrap_socket(
+                raw, server_hostname="example.org", session=session
+            ) as resumed,
+        ):
+            assert resumed.session_reused
+        with connect(prod_port) as raw:
+            try:
+                context.wrap_socket(raw, server_hostname="unknown.example.test").close()
+            except ssl.SSLError as error:
+                assert "UNRECOGNIZED_NAME" in str(error), error
+            else:
+                raise AssertionError("Unknown SNI accepted")
         assert b"200 OK" in result and b"SPA shell" in result
         assert b"Strict-Transport-Security" in result
         assert b"Alt-Svc: h3=" in result
         assert b"Set-Cookie:" not in result
+        for path in (
+            "/static/dist/assets/test.js",
+            "/static/dist/assets/missing.js",
+            "/unknown",
+        ):
+            with (
+                connect(prod_port) as raw,
+                context.wrap_socket(raw, server_hostname="example.org") as tls,
+            ):
+                tls.sendall(
+                    f"GET {path} HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n".encode()
+                )
+                result = tls.makefile("rb").read()
+            for header in (
+                b"Strict-Transport-Security:",
+                b"X-Content-Type-Options:",
+                b"Content-Security-Policy:",
+                b"Referrer-Policy:",
+            ):
+                assert header in result
+            assert (
+                b"200 OK" if path.endswith("test.js") else b"404 Not Found"
+            ) in result
+            if not path.endswith("test.js"):
+                assert b"immutable" not in result.lower()
         with (
             connect(prod_port) as raw,
             context.wrap_socket(raw, server_hostname="example.org") as tls,
@@ -324,6 +383,21 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             "400 Bad Request" in attempt.stdout
             or "certificate required" in attempt.stderr.lower()
         )
+
+        for suffix in ("-proxy", "-prod", "-sidecar"):
+            records = [
+                json.loads(line)
+                for line in docker("logs", name + suffix).splitlines()
+                if line.startswith("{")
+            ]
+            assert any(
+                row["status"] == 200
+                and "/api/csrf" in row["request"]
+                and row["time"]
+                and row["address"]
+                for row in records
+            ), suffix
+        print("Unknown hosts rejected, session resumed and JSON access logs verified")
 
         # A proxy with the wrong CA must reject the upstream server certificate.
         (pki / "proxy/ca.crt").write_bytes((certs / "fullchain.pem").read_bytes())

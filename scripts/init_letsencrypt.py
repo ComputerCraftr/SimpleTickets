@@ -62,23 +62,6 @@ def main() -> None:
         env=env,
         check=True,
     )
-    subprocess.run(
-        [
-            *compose,
-            "sh",
-            "certbot",
-            "-c",
-            """set -eu
-            if [ ! -s /etc/nginx/certs/dhparam.pem ]; then
-                umask 077
-                openssl dhparam -out /etc/nginx/certs/dhparam.pem.tmp 2048
-                mv /etc/nginx/certs/dhparam.pem.tmp /etc/nginx/certs/dhparam.pem
-            fi
-            """,
-        ],
-        env=env,
-        check=True,
-    )
     print("Certificate ready. Start or reload the production NGINX service.")
 
 

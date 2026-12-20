@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 
 : "${DOMAIN_NAME:?Set DOMAIN_NAME}"
 case "$DOMAIN_NAME" in

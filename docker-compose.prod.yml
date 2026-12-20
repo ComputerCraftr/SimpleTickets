@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
 
   upstream-tls:
-    image: nginx:alpine
+    image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     network_mode: "service:web"
     user: "101:101"
     read_only: true
@@ -58,7 +58,6 @@ services:
     volumes:
       - certbot_www:/var/www/certbot
       - certbot_conf:/etc/letsencrypt
-      - nginx_dhparam:/etc/nginx/certs
       - nginx_tls_public:/staged/public
       - nginx_tls_proxy:/staged/proxy
       - nginx_tls_sidecar:/staged/sidecar
@@ -134,7 +133,6 @@ volumes:
   db_data:
   certbot_www:
   certbot_conf:
-  nginx_dhparam:
   nginx_tls_public:
   nginx_tls_proxy:
   nginx_tls_sidecar:
