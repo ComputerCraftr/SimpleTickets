@@ -1,8 +1,15 @@
 services:
   nginx:
     image: nginx:alpine
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700
+    entrypoint: ["nginx", "-g", "daemon off;"]
     ports:
-      - "${APP_PORT:-80}:80"
+      - "127.0.0.1:${APP_PORT:-80}:8080"
     volumes:
       - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -14,17 +21,24 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+    user: "33:33"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777
+    volumes:
+      - session_keys_dev:/var/lib/simpletickets
     environment:
       YESOD_PGHOST: db
       YESOD_PGPORT: "5432"
       YESOD_PGUSER: simple_tickets
       YESOD_PGPASS: secure_password
       YESOD_PGDATABASE: simple_tickets
+      YESOD_ADMIN_EMAIL: "${YESOD_ADMIN_EMAIL:-admin@simpletickets.local}"
+      YESOD_ADMIN_PASSWORD: "${YESOD_ADMIN_PASSWORD:-Admin12345!}"
       YESOD_IP_FROM_HEADER: "true"
-    volumes:
-      - .:/app:cached
-      - stack_work:/app/.stack-work
-      - frontend_node_modules:/app/frontend/node_modules
     depends_on:
       db:
         condition: service_healthy
@@ -51,9 +65,8 @@ services:
       - "5432"
 
 volumes:
+  session_keys_dev:
   db_data:
-  stack_work:
-  frontend_node_modules:
 
 networks:
   frontend:

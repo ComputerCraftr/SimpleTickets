@@ -1,19 +1,23 @@
 # ============================================================================
 # SimpleTickets Production Reverse Proxy — CIS NGINX Benchmark v3.1.0 HTTPS
 # ============================================================================
-# Rendered at container startup via envsubst '${DOMAIN_NAME}'
+# Rendered at container startup with DOMAIN_NAME and ADMIN_NETWORK.
 # ============================================================================
 
-user nginx;
 worker_processes auto;
 pid /tmp/nginx.pid;
-error_log /dev/stderr warn;
+error_log /dev/stderr info;
 
 events {
     worker_connections 1024;
 }
 
 http {
+    client_body_temp_path /tmp/client_temp;
+    proxy_temp_path /tmp/proxy_temp;
+    fastcgi_temp_path /tmp/fastcgi_temp;
+    uwsgi_temp_path /tmp/uwsgi_temp;
+    scgi_temp_path /tmp/scgi_temp;
     include /etc/nginx/mime.types;
     default_type application/octet-stream;
 
@@ -44,6 +48,7 @@ http {
     # CIS 5.2.4 / 5.2.5: Connection and rate limiting
     limit_conn_zone $binary_remote_addr zone=conn_limit_per_ip:10m;
     limit_req_zone $binary_remote_addr zone=api_rate_limit:10m rate=20r/s;
+    limit_req_zone $binary_remote_addr zone=auth_rate_limit:10m rate=5r/s;
 
     # Compression
     gzip on;
@@ -52,14 +57,30 @@ http {
     gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml;
 
     upstream yesod_backend {
-        server web:3000;
+        server web:3443;
         keepalive 16;
+    }
+
+    # Reject unknown hostnames before processing redirects or application requests.
+    server {
+        listen 8080 default_server;
+        listen [::]:8080 default_server;
+        server_name _;
+        return 444;
+    }
+
+    server {
+        listen 8443 ssl default_server;
+        listen [::]:8443 ssl default_server;
+        server_name _;
+        ssl_reject_handshake on;
+        return 444;
     }
 
     # CIS 4.1.1: HTTP listener solely for ACME HTTP-01 challenges & HTTPS redirect
     server {
-        listen 80;
-        listen [::]:80;
+        listen 8080;
+        listen [::]:8080;
         server_name ${DOMAIN_NAME};
 
         location ^~ /.well-known/acme-challenge/ {
@@ -69,21 +90,23 @@ http {
         }
 
         location / {
-            return 301 https://$host$request_uri;
+            return 301 https://${DOMAIN_NAME}$request_uri;
         }
     }
 
     # CIS 4.1.x & 5.x: Hardened HTTPS listener
     server {
-        listen 443 ssl;
-        listen [::]:443 ssl;
+        listen 8443 ssl;
+        listen 8443 quic reuseport;
+        listen [::]:8443 ssl;
+        listen [::]:8443 quic reuseport;
         http2 on;
         server_name ${DOMAIN_NAME};
 
         # Let's Encrypt Certbot certificates
-        ssl_certificate /etc/letsencrypt/live/${DOMAIN_NAME}/fullchain.pem;
-        ssl_certificate_key /etc/letsencrypt/live/${DOMAIN_NAME}/privkey.pem;
-        ssl_trusted_certificate /etc/letsencrypt/live/${DOMAIN_NAME}/chain.pem;
+        ssl_certificate /etc/nginx/tls/fullchain.pem;
+        ssl_certificate_key /etc/nginx/tls/privkey.pem;
+        ssl_trusted_certificate /etc/nginx/tls/chain.pem;
 
         # CIS 4.1.4: Allow only TLS 1.2 and TLS 1.3
         ssl_protocols TLSv1.2 TLSv1.3;
@@ -91,10 +114,10 @@ http {
         # CIS 4.1.5: Strong AEAD cipher suites & server preference
         ssl_prefer_server_ciphers on;
         ssl_ciphers 'ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305';
-        ssl_ecdh_curve secp384r1;
+        ssl_ecdh_curve X25519:secp384r1;
 
         # CIS 4.1.6: Custom Diffie-Hellman parameters (2048-bit+)
-        ssl_dhparam /etc/nginx/certs/dhparam.pem;
+        ssl_dhparam /etc/nginx/tls/dhparam.pem;
 
         # CIS 4.1.7: OCSP stapling
         ssl_stapling on;
@@ -110,11 +133,12 @@ http {
         limit_conn conn_limit_per_ip 20;
 
         # CIS 5.1.x: Restrict allowed HTTP methods
-        if ($request_method !~ ^(GET|HEAD|POST|PATCH|PUT|DELETE|OPTIONS)$) {
+        if ($request_method !~ ^(GET|HEAD|POST|PATCH|DELETE|OPTIONS)$) {
             return 405;
         }
 
         # CIS 4.1.8 & 5.3.x: HSTS & security response headers
+        add_header Alt-Svc 'h3=":443"; ma=86400' always;
         add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
         add_header X-Frame-Options "SAMEORIGIN" always;
         add_header X-Content-Type-Options "nosniff" always;
@@ -122,33 +146,83 @@ http {
         add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()" always;
         add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;" always;
 
+        proxy_ssl_server_name on;
+        proxy_ssl_name backend.internal;
+        proxy_ssl_verify on;
+        proxy_ssl_trusted_certificate /etc/nginx/proxy-tls/ca.crt;
+        proxy_ssl_certificate /etc/nginx/proxy-tls/client.crt;
+        proxy_ssl_certificate_key /etc/nginx/proxy-tls/client.key;
         proxy_hide_header X-Powered-By;
+        proxy_cookie_flags ~ secure samesite=lax;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
+
+        # Return neutral error text for errors generated by NGINX.
+        error_page 400 = @error_400;
+        error_page 403 = @error_403;
+        error_page 404 = @error_404;
+        error_page 405 = @error_405;
+        error_page 413 = @error_413;
+        error_page 429 = @error_429;
+        error_page 500 = @error_500;
+        error_page 502 = @error_502;
+        error_page 503 = @error_503;
+        error_page 504 = @error_504;
+        location @error_400 { default_type text/plain; return 400 "Request failed (400).\n"; }
+        location @error_403 { default_type text/plain; return 403 "Request failed (403).\n"; }
+        location @error_404 { default_type text/plain; return 404 "Request failed (404).\n"; }
+        location @error_405 { default_type text/plain; return 405 "Request failed (405).\n"; }
+        location @error_413 { default_type text/plain; return 413 "Request failed (413).\n"; }
+        location @error_429 { default_type text/plain; return 429 "Request failed (429).\n"; }
+        location @error_500 { default_type text/plain; return 500 "Request failed (500).\n"; }
+        location @error_502 { default_type text/plain; return 502 "Request failed (502).\n"; }
+        location @error_503 { default_type text/plain; return 503 "Request failed (503).\n"; }
+        location @error_504 { default_type text/plain; return 504 "Request failed (504).\n"; }
 
         # Content-hashed Vite assets with immutable caching + preserved security headers
         location /static/dist/assets/ {
-            proxy_pass http://yesod_backend;
+            proxy_pass https://yesod_backend;
             add_header Cache-Control "public, max-age=31536000, immutable" always;
+            add_header Alt-Svc 'h3=":443"; ma=86400' always;
             add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header X-Frame-Options "SAMEORIGIN" always;
             add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+            add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()" always;
+            add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;" always;
+        }
+
+        # Only trusted source addresses may reach the administration API.
+        # Keep the public auth endpoint for stopping impersonation reachable.
+        location ~ ^/(?:api/)?admin(?:/|$) {
+            allow ${ADMIN_NETWORK};
+            deny all;
+            limit_req zone=api_rate_limit burst=40 nodelay;
+            proxy_pass https://yesod_backend;
+        }
+
+        location /api/auth/ {
+            limit_req zone=auth_rate_limit burst=10 nodelay;
+            proxy_pass https://yesod_backend;
+        }
+
+        location ~ /\.(?!well-known(?:/|$)) {
+            deny all;
         }
 
         # Rate-limited JSON REST API
         location /api/ {
             limit_req zone=api_rate_limit burst=40 nodelay;
-            proxy_pass http://yesod_backend;
+            proxy_pass https://yesod_backend;
         }
 
         # SPA routes and Yesod auth
         location / {
-            proxy_pass http://yesod_backend;
+            proxy_pass https://yesod_backend;
         }
     }
 }
