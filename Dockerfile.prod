@@ -3,17 +3,18 @@ ARG NODE_VERSION=26
 ARG LTS_RESOLVER=lts-24.73
 
 FROM node:${NODE_VERSION}-alpine AS frontend-build
+ARG TARGETARCH
 RUN install -d -o node -g node /app /app/frontend
 WORKDIR /app/frontend
 USER node
 COPY --chown=node:node frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,id=simpletickets-npm-${TARGETARCH},target=/home/node/.npm,uid=1000,gid=1000,mode=0700,sharing=locked \
+    npm ci --prefer-offline
 COPY --chown=node:node frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY --chown=node:node frontend/src ./src
 RUN npm run build
 
-FROM haskell:${GHC_VERSION}-slim-bookworm AS tools
-ARG LTS_RESOLVER
+FROM haskell:${GHC_VERSION}-slim-bookworm AS build-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgmp-dev libffi-dev zlib1g-dev libncurses-dev libpq-dev ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
@@ -22,16 +23,29 @@ ENV HOME=/var/www
 USER 33:33
 WORKDIR /app
 COPY --chown=33:33 stack.yaml stack.yaml.lock package.yaml ./
-RUN stack setup --resolver "${LTS_RESOLVER}" \
-    && stack build --resolver "${LTS_RESOLVER}" --only-dependencies --test --no-run-tests
+# Cache the compiler-specific dependencies independently of the lockfile layer.
+FROM build-base AS dependencies
+ARG GHC_VERSION
+ARG LTS_RESOLVER
+ARG TARGETARCH
+RUN --mount=type=cache,id=simpletickets-stack-${TARGETARCH}-${GHC_VERSION},target=/var/www/.stack,uid=33,gid=33,mode=0700,sharing=locked \
+    stack --system-ghc --no-install-ghc build --resolver "${LTS_RESOLVER}" --only-dependencies --test --no-run-tests \
+    && cp -a /var/www/.stack /var/www/prebuilt
+
+# docker run cannot see BuildKit mounts. Export a self-contained test image.
+FROM build-base AS tools
+COPY --from=dependencies --chown=33:33 /var/www/prebuilt /var/www/.stack
 
 FROM tools AS backend-build
+ARG TARGETARCH
+ARG GHC_VERSION
 COPY --chown=33:33 app ./app
 COPY --chown=33:33 src ./src
 COPY --chown=33:33 templates ./templates
 COPY --chown=33:33 config/settings.yml config/models.persistentmodels config/routes.yesodroutes config/favicon.ico config/robots.txt ./config/
 COPY --from=frontend-build --chown=33:33 /app/static/dist ./static/dist
-RUN stack build --ghc-options=-O2 --copy-bins --local-bin-path /app/bin
+RUN --mount=type=cache,id=simpletickets-work-${TARGETARCH}-${GHC_VERSION}-prod,target=/app/.stack-work,uid=33,gid=33,mode=0700,sharing=locked \
+    stack --system-ghc --no-install-ghc build --ghc-options=-O2 --copy-bins --local-bin-path /app/bin
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \

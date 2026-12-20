@@ -73,7 +73,7 @@ def main() -> None:
                     image,
                     "sh",
                     "-ec",
-                    'test "$(id -u)" = 33 && tar xf - && stack test --fast',
+                    'test "$(id -u)" = 33 && tar xf - && stack --system-ghc --no-install-ghc test --fast',
                 ],
                 stdin=tar.stdout,
                 env=env,

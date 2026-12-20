@@ -6,7 +6,7 @@ SimpleTickets is a support desk built with Yesod, PostgreSQL 19 and Vue 3. Custo
 
 ## Start a local development instance
 
-Install Docker with Compose v2. Run these commands from the repository root with an unused project name. The first build downloads the Stack toolchain and Haskell dependencies.
+Install Docker with BuildKit, Compose v2 and a compatible Buildx plugin (0.17 or newer). Run these commands from the repository root with an unused project name. The first build downloads the base images, npm packages and Haskell dependencies. Stack uses the compiler bundled in the Haskell image.
 
 ```bash
 export COMPOSE_PROJECT_NAME=simpletickets-dev-new
@@ -18,6 +18,12 @@ APP_PORT=8080 docker compose --env-file /dev/null -f docker-compose.dev.yml up -
 ```
 
 Run this example in Bash. Use a new password from your password manager at the prompt. Open [the local sign-in page](http://localhost:8080/login). Development binds HTTP to the loopback interface. Keep its fallback credentials and local database settings out of production. To stop, use the same project name and Compose file with `stop`.
+
+## Build cache
+
+Use the same Docker builder for repeated Compose builds. Docker reuses dependency layers when manifests are unchanged. After a lockfile change, [BuildKit cache mounts](https://docs.docker.com/build/cache/optimize/#use-cache-mounts) let npm reuse package downloads and Stack reuse compiled dependencies. The frontend runs `npm ci --prefer-offline` and builds assets as `node` (UID 1000). Stack builds as `www-data` (UID 33). Development and production keep separate project compilation caches.
+
+The builder manages these caches independently of Compose service volumes. A new builder or cache eviction requires a cold build. Use a trusted builder for release images. The runtime images contain neither the build caches nor `node_modules`.
 
 ## Container permissions
 

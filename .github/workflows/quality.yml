@@ -33,6 +33,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Verify unprivileged asset generation
+        run: |
+          docker build --target frontend-build -f Dockerfile.dev -t simpletickets-assets .
+          docker run --rm --network none simpletickets-assets sh -ec '
+            test "$(id -u)" = 1000
+            test "$(stat -c %u /app/static/dist/index.html)" = 1000
+            test -z "$(find /app/static/dist ! -user node -print -quit)"
+          '
       - run: docker build --target tools -f Dockerfile.dev -t simpletickets-test .
       - run: scripts/check-backend.sh simpletickets-test
       - run: docker build -f Dockerfile.dev -t simpletickets-dev .
