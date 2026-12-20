@@ -54,51 +54,53 @@ BREAKING CHANGE: Package renamed from my-yesod-project to simple-tickets.
 
 ---
 
-## Code Formatting (4-Space Prettier & EditorConfig)
+## Run the required checks
 
-This repository uses consistent **4-space indentation** for TypeScript, Vue, CSS, HTML, JSON, Haskell, and SQL (and 2 spaces for YAML), configured in `.prettierrc.json` and `.editorconfig`.
+Use Node.js 24, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.11.0, Hadolint 2.16.1, yamllint 1.38.0 and Ruff 0.15.22. The frontend lockfile supplies ESLint, Prettier, markdownlint and EditorConfig Checker.
 
-Before committing frontend changes, run:
-
-```bash
-cd frontend
-npm run format        # Auto-format all frontend files
-npm run format:check  # Verify formatting matches .prettierrc.json
-```
-
----
-
-## WCAG Accessibility & Dark Reader Compatibility
-
-Every UI view and component must meet WCAG 2.2 AA standards in both **Light** and **Dark** mode:
-
-- Keep `<meta name="darkreader-lock" />` and `<meta name="color-scheme" content="light dark" />` intact so browser extensions (such as Dark Reader) do not double-invert colors and break verified contrast ratios.
-- Preserve the `<noscript>` fallback linking to `https://www.enable-javascript.com/`.
-- Sanitize any untrusted/archived HTML with `sanitizeTicketHtml` (DOMPurify) before using `v-html`.
-- Add or update Vitest + `vitest-axe` tests covering both Light and Dark mode for all UI changes:
+Run from the checkout root. The integration test starts an isolated PostgreSQL 19 container, uses generated credentials and removes that container and its temporary volume on exit. Never run the test fixtures against an application database. They clear data between examples.
 
 ```bash
-cd frontend
-npm run typecheck
-npm run format:check
-npm test
-npm run build
+npm --prefix frontend ci
+scripts/check-quality.sh
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run build
+docker build --target tools -f Dockerfile.dev -t simpletickets-test .
+scripts/check-backend.sh simpletickets-test
+docker build -f Dockerfile.dev -t simpletickets-dev .
+scripts/check-runtime.sh simpletickets-dev
+docker build -f Dockerfile.prod -t simpletickets-prod .
+scripts/check-runtime.sh simpletickets-prod
 ```
 
----
+The backend check builds with Stack, runs Hspec and yesod-test, then applies [the SQL index file](sql/postgres_indexes.sql) to the resulting schema with error handling enabled. Run it after changes to handlers, models, migrations, templates or deployment images.
 
-## Backend Testing & Security Checks
+The runtime test checks file ownership and access without the read-only overlay, then starts the server with the Compose restrictions against disposable PostgreSQL. It checks the login page and verifies that a replacement container reuses the private session key.
 
-Before opening a pull request that touches Haskell, SQL, or Docker/Nginx:
+To generate a separate upstream Yesod scaffold, run `./initialize_project.sh new-directory` from the repository root. BuildKit exports into a new directory without mounting the repository. The upstream scaffold uses its compatible LTS 19.33 snapshot. SimpleTickets itself uses LTS 24.72.
 
-1. Verify zero compiler warnings (`-Wall -fwarn-tabs`) and passing Yesod Hspec tests against PostgreSQL 19:
-   ```bash
-   docker compose -f docker-compose.dev.yml up -d db
-   docker compose -f docker-compose.dev.yml exec -T db createdb -U simple_tickets simple_tickets_test || true
-   docker run --rm --network simpletickets_backend \
-     -v "$(pwd)":/app -v simpletickets_stack_work:/app/.stack-work \
-     -e YESOD_PGHOST=db -e YESOD_PGUSER=simple_tickets -e YESOD_PGPASS=secure_password \
-     -e YESOD_TEST_PGDATABASE=simple_tickets_test \
-     simpletickets-web:latest stack test
-   ```
-2. Validate Docker Compose and CIS NGINX Benchmark v3.1.0 configs (`docker compose config --quiet` and `nginx -t`).
+### Fix formatting and lint errors
+
+| Area | Check and repair |
+| --- | --- |
+| Vue, TypeScript, CSS, JSON and HTML | Run `npm --prefix frontend run lint` and `npm --prefix frontend run format`. Use `npm --prefix frontend run format:check` to verify. ESLint checks Vue and TypeScript. Prettier uses four spaces. |
+| Haskell | Run `hlint --ignore-suggestions src app test` and `fourmolu -i src app test`. Warnings and errors fail checks. Suggestions are advisory. |
+| Shell, Docker and Python | Run ShellCheck on scripts and the commit hook, Hadolint on each Dockerfile and `ruff format scripts` followed by `ruff check scripts`. Hadolint reports unpinned Debian packages as informational so security updates can be installed. |
+| YAML, Markdown and other text | Use two-space YAML indentation. Run `yamllint --strict` with file paths and `frontend/node_modules/.bin/markdownlint-cli2 --fix '*.md' 'docs/*.md'`. EditorConfig Checker checks text hygiene. Language formatters control continuation indentation. |
+| Deployment | The quality script validates both Compose files with disposable settings and runs the [proxy checks](docs/CIS.md). Keep real credentials and certificates out of fixtures and logs. |
+
+Review formatting separately from behavioral changes. The quality script reads Git-tracked and unignored new paths. Dependency trees, generated builds, secrets and local caches are ignored. Lockfiles and the binary favicon are excluded from text formatting. Commit lockfile updates with dependency changes.
+
+### Pull request enforcement
+
+[SimpleTickets CI](.github/workflows/quality.yml) runs on pull requests, merge groups and pushes to `main` and `codex/**`. The aggregate **SimpleTickets required** check succeeds only when both quality and backend jobs succeed. The workflow uses read-only repository permissions.
+
+After the first workflow run, a repository administrator must require **SimpleTickets required** in the ruleset for `main`. Verify with a temporary pull request that an unused variable and formatting drift each prevent merging, then remove the violations and confirm both jobs pass. Record the run link and rule evidence. A local test does not verify branch protection.
+
+## Accessibility and authentication
+
+- Exercise keyboard navigation, focus indicators, errors, tables and labels in both themes. Run Vitest and axe against each affected state. Automated tests cover only part of WCAG 2.2 AA.
+- Keep the Dark Reader lock, color scheme metadata and JavaScript fallback. Only render archived HTML through `sanitizeTicketHtml` and DOMPurify.
+- Exercise the API directly as well as through the interface. Verify that unauthorized operations fail, customers cannot see other tickets or staff notes, and stopping impersonation restores the actor and closes the log.
+- For local UI iteration, `npm --prefix frontend run dev` serves Vite on port 5173 and forwards API requests to localhost port 3000. The full Docker stack exposes the proxy instead. Use that stack for session and deployment checks.

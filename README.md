@@ -1,91 +1,80 @@
 # SimpleTickets
 
-An accessible, full-stack support ticket management and daily ticket-statistics platform built with **Haskell / Yesod**, **PostgreSQL 19**, **Vue 3**, **Vite 8**, **Tailwind CSS v4**, and **Vitest 5 + Axe** WCAG accessibility testing.
+SimpleTickets is a support desk built with Yesod, PostgreSQL 19 and Vue 3. Customers submit tickets and follow public replies. Staff manage tickets, internal notes and reporting through role-based permissions.
 
-## Stack Versions
+**Fresh installations only.** This release replaces the old customer schema with users, companies and sites. It does not migrate existing records. Start with an empty database and a new Compose project name. Never attach an existing database or reset its volumes to try this release.
 
-| Layer | Technology | Target Version |
-| :--- | :--- | :--- |
-| **Backend** | Haskell GHC / Stackage / Yesod | GHC `9.10.3`, Stackage `lts-24.72`, Yesod `1.6.29+`, Persistent `2.17+` |
-| **Database** | PostgreSQL | PostgreSQL `19` (`postgres:19-alpine`) with GIN full-text & calendar indexes |
-| **Frontend** | Vue + Vite + TypeScript + Tailwind CSS | Vue `3.5`, Vite `8.4`, Tailwind CSS `4.3` (`@tailwindcss/vite`), Prettier (4-space) |
-| **Testing** | Vitest + `vitest-axe` + Hspec / `yesod-test` | Vitest `5.1`, `axe-core` WCAG Light & Dark audits, Hspec API specs |
-| **Proxy & TLS** | Nginx + Let's Encrypt Certbot | `nginx:alpine` + `certbot/certbot` hardened per CIS NGINX Benchmark v3.1.0 |
-| **Git** | Conventional Commits | v1.0.0 enforced via `.githooks/commit-msg` (see [CONTRIBUTING.md](CONTRIBUTING.md)) |
+## Start a local development instance
 
-## Features
-
-- **Core Ticketing CRUD & Search**: Create, view, update, reply/add internal notes, tag, and delete support tickets.
-- **PostgreSQL Full-Text Search**: GIN `tsvector` indexes (`sql/postgres_indexes.sql`) over ticket subjects and thread bodies with an optional toggle to include system event threads.
-- **Ticket Statistics Calendar**: Responsive multi-month calendar grid displaying daily ticket counts, open/resolved/high-priority indicators, period KPIs (average response/resolution time, busiest day), and one-click drill-down into any day's tickets.
-- **WCAG Accessible Light & Dark UI**: Semantic landmarks, skip link, keyboard-navigable calendar and controls, Dark Reader WCAG lock (`<meta name="darkreader-lock" />` + `color-scheme` sync), `<noscript>` warning linking to [enable-javascript.com](https://www.enable-javascript.com/), DOMPurify HTML sanitization, and automated `vitest-axe` Light/Dark mode verification.
-- **CIS NGINX Benchmark v3.1.0 HTTPS**: Production `docker-compose.prod.yml` includes `certbot/certbot` automatic renewals, TLS 1.2/1.3 only, 2048-bit DH parameters, OCSP stapling, HSTS preload, strict CSP, and HTTP-to-HTTPS 301 redirection.
-
-## Quick Start (Docker)
-
-### Development Stack
+Install Docker with Compose v2. Run these commands from the repository root with an unused project name. The first build downloads the Stack toolchain and Haskell dependencies.
 
 ```bash
-docker build -f Dockerfile.dev -t simpletickets-web .
-docker compose -f docker-compose.dev.yml up --no-build
+export COMPOSE_PROJECT_NAME=simpletickets-dev-new
+export YESOD_ADMIN_EMAIL=admin@example.test
+printf 'Admin password: '
+read -rs YESOD_ADMIN_PASSWORD
+export YESOD_ADMIN_PASSWORD
+APP_PORT=8080 docker compose --env-file /dev/null -f docker-compose.dev.yml up --build
 ```
 
-The app is served behind Nginx on `http://localhost` (set `APP_PORT=8080` to override port 80).
+Run this example in Bash. Use a new password from your password manager at the prompt. Open [the local sign-in page](http://localhost:8080/login). Development binds HTTP to the loopback interface. Keep its fallback credentials and local database settings out of production. To stop, use the same project name and Compose file with `stop`.
 
-### Production Stack with Let's Encrypt HTTPS (CIS NGINX v3.1.0)
+## Container permissions
 
-1. Copy `.env.example` to `.env` and set `DOMAIN_NAME`, `CERTBOT_EMAIL`, and strong PostgreSQL credentials.
-2. Build the production image and issue the initial Let's Encrypt certificate + DH params:
-   ```bash
-   docker build -f Dockerfile.prod -t simpletickets-web-prod .
-   source .env
-   DOMAIN_NAME="$DOMAIN_NAME" CERTBOT_EMAIL="$CERTBOT_EMAIL" ./scripts/init-letsencrypt.sh
-   docker compose -f docker-compose.prod.yml up -d
-   ```
-   *(Set `CERTBOT_STAGING=1` first to test against Let's Encrypt's staging API without rate limits.)*
+Both web images run as `www-data` (UID and GID 33). Root owns the executable and compiled assets. The runtime contains no source checkout or build tools. Rebuild with `docker compose --env-file /dev/null -f docker-compose.dev.yml up --build` after editing code. Keep the same project name and port settings.
 
-## Frontend Development, Formatting & WCAG Testing (Local Node)
+Compose makes the web filesystem read-only, drops capabilities and prevents privilege escalation. Each environment has a separate private volume for the session key under `/var/lib/simpletickets`. Keep that volume across replacements. Losing the key invalidates existing sessions. The previous checkout key is never copied into an image.
+
+NGINX runs as UID 101 with a private temporary directory. The host ports map to internal ports 8080 and 8443. Certbot retains the privileges needed to manage the certificate store and stage restricted copies for the proxy and sidecar. The web application receives no certificate volumes.
+
+## Use the application
+
+| Starting role | Default access |
+| --- | --- |
+| Customer | Sign up at `/signup`, choose a site, create tickets and read or reply to personal tickets. Internal notes stay private. |
+| Agent | Search and manage tickets, update statuses and add internal notes. |
+| Supervisor | Use the agent tools and open `/calendar` for date, inbox, priority, site and company filters. Export CSV uses the last applied filters. |
+| Administrator | Open `/admin` to manage accounts, roles, companies and sites. Select an active account to impersonate and use the banner to stop. Check the audit log for the actor, target, reason and times. |
+
+The backend checks permissions on each request. Impersonation cannot grant permissions the actor lacks. Editing a role changes the effective permissions on subsequent requests. Startup preserves edits to existing roles. Changing the bootstrap password in the environment does not reset an existing account's password.
+
+## Deploy a fresh HTTPS instance
+
+Use a separate host or Compose project for production. Point the public DNS name to the host. Make TCP ports 80 and 443 reachable and allow UDP 443 for HTTP/3. The standalone HTTP-01 listener needs port 80 free during bootstrap. Review the [CIS NGINX v3.1.0 checklist](docs/CIS.md) and the deployment-specific items before accepting traffic.
+
+1. Copy `.env.example` to a new `.env` with mode 600. Set `ADMIN_NETWORK` to the trusted administrator IP or CIDR seen by the edge proxy. Verify the source address before deploying behind NAT. Access to `/admin` and `/api/admin/` requires that network as well as application permissions. Set `DOMAIN_NAME`, `CERTBOT_EMAIL`, `YESOD_ADMIN_EMAIL`, `YESOD_ADMIN_PASSWORD` and `POSTGRES_PASSWORD`. Supply unique, random passwords and keep this file private. The app reads bootstrap settings on every start.
+2. Set the shell variables below to match the non-secret values in that file. Compose loads the remaining values from `.env`. Use a separate staging project, volumes and credentials for a rehearsal with `CERTBOT_STAGING=1`.
+3. Initialize the private upstream certificates once, obtain the public certificate and start the services.
 
 ```bash
-cd frontend
-npm ci
-npm run typecheck
-npm run format:check  # Prettier 4-space style verification
-npm test              # Runs Vitest 5 + vitest-axe Light/Dark WCAG audits
-npm run build         # Builds production bundle into ../static/dist/
-npm run dev           # Starts Vite dev server on :5173 proxying /api -> :3000
+export COMPOSE_PROJECT_NAME=simpletickets-prod-new
+export DOMAIN_NAME=tickets.example.org CERTBOT_EMAIL=ops@example.org
+export CERTBOT_STAGING=0
+docker compose -f docker-compose.prod.yml config --quiet
+docker compose -f docker-compose.prod.yml build web
+scripts/init-upstream-pki.sh
+scripts/init-letsencrypt.sh
+docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml ps
+curl --fail --show-error "https://$DOMAIN_NAME/api/health"
 ```
 
-## Backend Tests (Docker + PostgreSQL 19)
+The edge proxy connects to an NGINX sidecar using mutual TLS. Only the sidecar can reach Yesod through the shared loopback interface on port 3000. Keep the CA key offline after provisioning. Rotate the internal client and server certificates **before 90 days**. Follow the [certificate procedures](docs/CIS.md) for the separate trust domains. Certbot renews the public certificate using the webroot. The proxy reloads every six hours.
 
-```bash
-docker compose -f docker-compose.dev.yml up -d db
-docker compose -f docker-compose.dev.yml exec -T db createdb -U simple_tickets simple_tickets_test || true
-docker run --rm --network simpletickets_backend \
-  -v "$(pwd)":/app -v simpletickets_stack_work:/app/.stack-work \
-  -e YESOD_PGHOST=db \
-  -e YESOD_PGUSER=simple_tickets \
-  -e YESOD_PGPASS=secure_password \
-  -e YESOD_TEST_PGDATABASE=simple_tickets_test \
-  simpletickets-web:latest stack test
-```
+After changing proxy settings, run `scripts/check-nginx.sh` and `python3 scripts/check-nginx-traffic.py`. Recreate the proxy to render an updated template. Verify HTTPS, sign-in and a ticket round trip. If the check fails, restore the last working proxy configuration and matching certificate mounts, then recreate the affected services. Preserve database volumes. A proxy rollback does not reverse database changes.
 
-## REST API Endpoints
+## API guide
 
-| Method | Path | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | Service and PostgreSQL health check |
-| `GET` | `/api/meta` | Lookup lists (statuses, priorities, types, sources, inboxes, thread types, agents, customers, companies) |
-| `GET` | `/api/tickets` | Paginated search (`ticketId`, `subject`, `body`, `statusId`, `priorityId`, `inboxId`, `date`, `includeAllThreads`, `page`, `perPage`) |
-| `POST` | `/api/tickets` | Create a ticket with tags and initial message thread |
-| `GET` | `/api/tickets/:id` | Load ticket metadata, tags, chronological threads, and attachments |
-| `PATCH` | `/api/tickets/:id` | Update ticket fields/tags (records `EventInfo` thread on status change) |
-| `DELETE` | `/api/tickets/:id` | Delete a ticket and its dependent threads/tags/attachments |
-| `POST` | `/api/tickets/:id/threads` | Append a reply (`Message`) or internal `Note` thread |
-| `GET` | `/api/stats/calendar` | Daily ticket volume & KPI statistics for `[start, end]` |
-| `GET`/`POST` | `/api/customers` | List or create customers |
-| `GET`/`POST` | `/api/companies` | List or create companies |
+Use same-origin cookies. A GET to `/api/health` primes the CSRF cookie. Send its value in the header identified by the page's CSRF metadata on every write. The client implementation is in [api.ts](frontend/src/services/api.ts). Authentication endpoints share a limit of five requests per second per IP with a burst of ten.
 
-## Contributing & Conventional Commits v1.0.0
+| Routes | Purpose |
+| --- | --- |
+| `/api/health`, `/api/site-locations` | Public health and active site lookup |
+| `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me` | Customer registration, password login, logout and session state |
+| `/api/meta`, `/api/customers`, `/api/companies` | Lookups and authorized customer or company operations |
+| `/api/tickets`, `/api/tickets/:id`, `/api/tickets/:id/threads` | Search, create, read, update, delete and reply |
+| `/api/stats/calendar`, `/api/stats/reports`, `/api/stats/reports/csv` | Calendar, breakdowns and export with `reports.view` |
+| `/api/admin/users`, `/api/admin/roles`, `/api/admin/site-locations`, `/api/admin/companies/:id` | Account, permission and location administration |
+| `/api/admin/impersonate`, `/api/auth/impersonate/stop`, `/api/admin/impersonation-logs` | Begin, end and review impersonation |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for Conventional Commits v1.0.0 guidelines, `.githooks/commit-msg` setup, 4-space Prettier formatting, and accessibility testing standards.
+See the [route definitions](config/routes.yesodroutes) for methods and the [contributor guide](CONTRIBUTING.md) for local checks, CI, accessibility testing and isolated database tests.
