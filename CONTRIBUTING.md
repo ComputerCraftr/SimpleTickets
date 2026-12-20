@@ -74,17 +74,20 @@ scripts/check-quality.sh
 npm --prefix frontend run typecheck
 npm --prefix frontend test
 npm --prefix frontend run build
-docker build --target tools -f Dockerfile.dev -t simpletickets-test .
+docker build --target tools -f Dockerfile -t simpletickets-test .
 scripts/check-backend.sh simpletickets-test
-docker build -f Dockerfile.dev -t simpletickets-dev .
+docker build --target runtime --build-arg BUILD_MODE=dev -f Dockerfile -t simpletickets-dev .
 scripts/check-runtime.sh simpletickets-dev
-docker build -f Dockerfile.prod -t simpletickets-prod .
+docker build --target runtime --build-arg BUILD_MODE=prod -f Dockerfile -t simpletickets-prod .
 scripts/check-runtime.sh simpletickets-prod
+python3 scripts/check_compose.py
 ```
+
+The Compose test requires Docker Compose 2.24.4 or newer for port overrides, curl, and Google Chrome. Run it after `npm --prefix frontend ci` installs Playwright Core. It uses disposable Compose projects with random loopback ports, generated credentials and local test certificates. It runs the actual development and production builds serially, exercises sign-in and navigation in headless Chrome, replaces the frontend using a temporary source copy and verifies NGINX can still serve it when the test web service stops. Cleanup removes only the test projects and their volumes and local images.
 
 The backend check builds with Stack, runs Hspec and yesod-test, then applies [the SQL index file](sql/postgres_indexes.sql) to the resulting schema with error handling enabled. Run it after changes to handlers, models, migrations, templates or deployment images.
 
-The runtime test checks file ownership and access without the read-only overlay, then starts the server with the Compose restrictions against disposable PostgreSQL. It checks the login page and verifies that a replacement container reuses the private session key.
+The runtime test checks file ownership and access without the read-only overlay, then starts the server with the Compose restrictions against disposable PostgreSQL. It checks CSRF bootstrap and the absence of a backend login page, then verifies that a replacement container reuses the private session key.
 
 To generate a separate upstream Yesod scaffold, run `./initialize_project.sh new-directory` from the repository root. BuildKit exports into a new directory without mounting the repository. The upstream scaffold uses its compatible LTS 19.33 snapshot. SimpleTickets itself uses LTS 24.73.
 

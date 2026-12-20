@@ -53,6 +53,8 @@ The deployment owner should verify each control in CIS NGINX Benchmark v3.1.0 on
 
 ## Checks performed
 
+The [Compose integration test](../scripts/check_compose.py) verifies that UID 101 can read the frontend but cannot modify it. Production ships root-owned files with group 101 and mode 0440 in the NGINX image. Development instead mounts the publisher’s volume read-only. The test checks inherited headers on the shell and assets, restricted administration routes and the absence of SPA fallback on missing assets and API paths.
+
 Both Compose files pass `docker compose config --quiet` with temporary production values. `scripts/check-nginx.sh` passes syntax checks for both configurations with a disposable self-signed certificate. The certificate does not contain an OCSP responder, so the test emits a stapling warning. `python3 scripts/check-nginx-traffic.py` passes development proxy checks for routes, cookie and CSRF header forwarding, forwarded IP replacement, hidden path denial and auth rate limiting against a stub upstream. These checks do not verify the deployed host, application CSRF behavior or live TLS.
 
 Local runtime tests exercise production TLS routing and HSTS using an untrusted, disposable certificate. They do not establish live certificate trust or OCSP status. Certificate bootstrap uses standalone HTTP-01 and requires the public port 80 to be available.

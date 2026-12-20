@@ -34,7 +34,6 @@ def main() -> None:
             "package.yaml",
             "stack.yaml",
             "stack.yaml.lock",
-            "static/.gitkeep",
             "sql",
         ]
         for pattern in (

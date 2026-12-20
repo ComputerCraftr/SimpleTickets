@@ -19,6 +19,17 @@ APP_PORT=8080 docker compose --env-file /dev/null -f docker-compose.dev.yml up -
 
 Run this example in Bash. Use a new password from your password manager at the prompt. Open [the local sign-in page](http://localhost:8080/login). Development binds HTTP to the loopback interface. Keep its fallback credentials and local database settings out of production. To stop, use the same project name and Compose file with `stop`.
 
+## Frontend delivery
+
+Open the NGINX port for both environments. The [shared Dockerfile](Dockerfile) builds Vite once per set of frontend inputs. The Yesod image contains no frontend files.
+
+- In development the `assets` service runs once as `node` without network access. It copies the complete Vite output to a fresh directory, then atomically replaces the `dist` symlink. A successful exit is expected. NGINX mounts that volume read-only. Run the same `up --build` command after changing the frontend.
+- In production the `nginx-runtime` stage packages the generated HTML, hashed assets, configuration template and entry point together. Rebuild and replace the NGINX image when these change. There is no production asset volume or Node service. Roll back the whole image if necessary.
+
+NGINX serves the shell at `/`, `/tickets`, `/calendar`, `/login`, `/signup` and `/admin`. The production admin network restriction applies before serving `/admin` and before forwarding administration API requests. The shell uses `no-store`. Successful requests for Vite assets under `/static/dist/assets/` are immutable for one year. Unknown pages, missing chunks and unknown API paths return 404. Reload an old tab if it requests a retired bundle.
+
+Vue mounts only after `/api/csrf` returns the expected token metadata and the browser accepts the cookie. A bootstrap error leaves the form unavailable. Check upstream health, cookies and TLS before retrying. Yesod still handles `/api/`, legacy `/auth/`, the favicon and robots file.
+
 ## Build cache
 
 Use the same Docker builder for repeated Compose builds. Docker reuses dependency layers when manifests are unchanged. After a lockfile change, [BuildKit cache mounts](https://docs.docker.com/build/cache/optimize/#use-cache-mounts) let npm reuse package downloads and Stack reuse compiled dependencies. The frontend runs `npm ci --prefer-offline` and builds assets as `node` (UID 1000). Stack builds as `www-data` (UID 33). Development and production keep separate project compilation caches.
@@ -27,7 +38,7 @@ The builder manages these caches independently of Compose service volumes. A new
 
 ## Container permissions
 
-Both web images run as `www-data` (UID and GID 33). Root owns the executable and compiled assets. The runtime contains no source checkout or build tools. Rebuild with `docker compose --env-file /dev/null -f docker-compose.dev.yml up --build` after editing code. Keep the same project name and port settings.
+Both web images run as `www-data` (UID and GID 33). Root owns the executable. NGINX serves the frontend assets. The runtime contains no source checkout or build tools. Rebuild with `docker compose --env-file /dev/null -f docker-compose.dev.yml up --build` after editing code. Keep the same project name and port settings.
 
 Compose makes the web filesystem read-only, drops capabilities and prevents privilege escalation. Each environment has a separate private volume for the session key under `/var/lib/simpletickets`. Keep that volume across replacements. Losing the key invalidates existing sessions. The previous checkout key is never copied into an image.
 
@@ -57,7 +68,7 @@ export COMPOSE_PROJECT_NAME=simpletickets-prod-new
 export DOMAIN_NAME=tickets.example.org CERTBOT_EMAIL=ops@example.org
 export CERTBOT_STAGING=0
 docker compose -f docker-compose.prod.yml config --quiet
-docker compose -f docker-compose.prod.yml build web
+docker compose -f docker-compose.prod.yml build web nginx
 scripts/init-upstream-pki.sh
 scripts/init-letsencrypt.sh
 docker compose -f docker-compose.prod.yml up -d
@@ -67,14 +78,15 @@ curl --fail --show-error "https://$DOMAIN_NAME/api/health"
 
 The edge proxy connects to an NGINX sidecar using mutual TLS. Only the sidecar can reach Yesod through the shared loopback interface on port 3000. Keep the CA key offline after provisioning. Rotate the internal client and server certificates **before 90 days**. Follow the [certificate procedures](docs/CIS.md) for the separate trust domains. Certbot renews the public certificate using the webroot. The proxy reloads every six hours.
 
-After changing proxy settings, run `scripts/check-nginx.sh` and `python3 scripts/check-nginx-traffic.py`. Recreate the proxy to render an updated template. Verify HTTPS, sign-in and a ticket round trip. If the check fails, restore the last working proxy configuration and matching certificate mounts, then recreate the affected services. Preserve database volumes. A proxy rollback does not reverse database changes.
+After changing proxy settings, run `scripts/check-nginx.sh` and `python3 scripts/check-nginx-traffic.py`. Rebuild and recreate the production proxy with `docker compose -f docker-compose.prod.yml up -d --build nginx` to render an updated template. Verify HTTPS, sign-in and a ticket round trip. If the check fails, restore the last working proxy configuration and matching certificate mounts, then recreate the affected services. Preserve database volumes. A proxy rollback does not reverse database changes.
 
 ## API guide
 
-Use same-origin cookies. A GET to `/api/health` primes the CSRF cookie. Send its value in the header identified by the page's CSRF metadata on every write. The client implementation is in [api.ts](frontend/src/services/api.ts). Authentication endpoints share a limit of five requests per second per IP with a burst of ten.
+Use same-origin cookies. A GET to `/api/csrf` primes the CSRF cookie. Send its value in the header specified by the response on every write. The client implementation is in [api.ts](frontend/src/services/api.ts). Authentication endpoints share a limit of five requests per second per IP with a burst of ten.
 
 | Routes | Purpose |
 | --- | --- |
+| `/api/csrf` | Uncached session bootstrap with CSRF cookie and header names |
 | `/api/health`, `/api/site-locations` | Public health and active site lookup |
 | `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me` | Customer registration, password login, logout and session state |
 | `/api/meta`, `/api/customers`, `/api/companies` | Lookups and authorized customer or company operations |

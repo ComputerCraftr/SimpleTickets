@@ -69,7 +69,8 @@ def start_web(image: str) -> str:
 test "$(stat -c %u:%g:%a "$YESOD_SESSION_KEY_FILE")" = 33:33:600
 grep -Eq "^CapEff:[[:space:]]+0+$" /proc/1/status
 grep -Eq "^NoNewPrivs:[[:space:]]+1$" /proc/1/status
-curl -fsS http://127.0.0.1:3000/login | grep -q csrf-header
+curl -fsS http://127.0.0.1:3000/api/csrf | grep -q 'x-xsrf-token'
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)" = 404
 sha256sum "$YESOD_SESSION_KEY_FILE"
 """,
                 capture=True,
@@ -102,7 +103,7 @@ def main() -> None:
 test "$(id -un)" = www-data
 test "$(id -g)" = 33
 test "$(stat -c %u:%g:%a /app/bin/simple-tickets)" = 0:33:550
-test "$(stat -c %u:%g:%a /app/static/dist/index.html)" = 0:33:440
+test ! -e /app/static
 test ! -e /app/src
 test ! -e /app/config
 test ! -e /app/.env

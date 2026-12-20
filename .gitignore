@@ -70,6 +70,7 @@ cabal.project.local~
 
 # Local upstream TLS certificates and private keys
 .secrets/
+/.nginx-test.*/
 
 # Python tooling and bytecode
 __pycache__/

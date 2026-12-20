@@ -35,18 +35,23 @@ jobs:
           persist-credentials: false
       - name: Verify unprivileged asset generation
         run: |
-          docker build --target frontend-build -f Dockerfile.dev -t simpletickets-assets .
+          docker build --target frontend-build -f Dockerfile -t simpletickets-assets .
           docker run --rm --network none simpletickets-assets sh -ec '
             test "$(id -u)" = 1000
             test "$(stat -c %u /app/static/dist/index.html)" = 1000
             test -z "$(find /app/static/dist ! -user node -print -quit)"
           '
-      - run: docker build --target tools -f Dockerfile.dev -t simpletickets-test .
+      - run: docker build --target tools -f Dockerfile -t simpletickets-test .
       - run: scripts/check-backend.sh simpletickets-test
-      - run: docker build -f Dockerfile.dev -t simpletickets-dev .
+      - run: docker build --target runtime --build-arg BUILD_MODE=dev -f Dockerfile -t simpletickets-dev .
       - run: scripts/check-runtime.sh simpletickets-dev
-      - run: docker build -f Dockerfile.prod -t simpletickets-prod .
+      - run: docker build --target runtime --build-arg BUILD_MODE=prod -f Dockerfile -t simpletickets-prod .
       - run: scripts/check-runtime.sh simpletickets-prod
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 26
+      - run: npm --prefix frontend ci
+      - run: python3 scripts/check_compose.py
       - run: docker build -f Dockerfile.init --output "type=local,dest=$RUNNER_TEMP/scaffold" .
 
   required:

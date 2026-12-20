@@ -49,6 +49,10 @@ def connect(port: int) -> socket.socket:
 
 with tempfile.TemporaryDirectory(dir=root) as directory:
     Path(directory).chmod(0o755)
+    assets = Path(directory) / "assets"
+    (assets / "dist/assets").mkdir(parents=True)
+    (assets / "dist/index.html").write_text("SPA shell")
+    (assets / "dist/assets/test.js").write_text("console.log(1)")
     config = Path(directory) / "stub.conf"
     config.write_text(
         "events {} http { server { listen 3000; "
@@ -89,6 +93,8 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             "nginx",
             "-v",
             f"{root}/config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro",
+            "-v",
+            f"{assets}:/srv/www/static:ro",
             "--network",
             name,
             "-p",
@@ -101,10 +107,9 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
         port = int(docker("port", name + "-proxy", "8080/tcp").rsplit(":", 1)[1])
         time.sleep(0.5)
         response = request(port, "/tickets")
-        assert response.status == 200 and response.read().decode().startswith(
-            "/tickets|"
-        )
-        assert "csrf=test" in response.headers["Set-Cookie"]
+        assert response.status == 200 and response.read().decode() == "SPA shell"
+        assert request(port, "/static/dist/assets/missing.js").status == 404
+        assert request(port, "/api/csrf").status == 200
         response = request(
             port, "/api/tickets", {"X-CSRF-Token": "test", "X-Forwarded-For": "spoofed"}
         )
@@ -241,6 +246,8 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             "-v",
             f"{prod}:/etc/nginx/nginx.conf:ro",
             "-v",
+            f"{assets}:/srv/www/static:ro",
+            "-v",
             f"{certs}:/etc/nginx/tls:ro",
             "-v",
             f"{pki}/proxy:/etc/nginx/proxy-tls:ro",
@@ -266,9 +273,19 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
                 break
             result += chunk
         tls.close()
-        assert b"200 OK" in result and b"/tickets|" in result
+        assert b"200 OK" in result and b"SPA shell" in result
         assert b"Strict-Transport-Security" in result
         assert b"Alt-Svc: h3=" in result
+        assert b"Set-Cookie:" not in result
+        with (
+            connect(prod_port) as raw,
+            context.wrap_socket(raw, server_hostname="example.org") as tls,
+        ):
+            tls.sendall(
+                b"GET /api/csrf HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n"
+            )
+            result = tls.makefile("rb").read()
+        assert b"/api/csrf|" in result
         assert b"secure" in result.lower() and b"samesite=lax" in result.lower()
         print("Production TLS routing and HSTS passed with a test certificate")
 
@@ -316,7 +333,7 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
         raw = connect(prod_port)
         tls = context.wrap_socket(raw, server_hostname="example.org")
         tls.sendall(
-            b"GET /tickets HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n"
+            b"GET /api/tickets HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n"
         )
         response_bytes = b""
         while True:
@@ -326,7 +343,8 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
             response_bytes += chunk
         tls.close()
         assert (
-            b"502 Bad Gateway" in response_bytes and b"/tickets|" not in response_bytes
+            b"502 Bad Gateway" in response_bytes
+            and b"/api/tickets|" not in response_bytes
         )
         print("Upstream mTLS rejects missing client identity and untrusted server")
     except Exception:
