@@ -37,7 +37,11 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         "YESOD_ADMIN_EMAIL": "admin@example.test",
         "YESOD_ADMIN_PASSWORD": secrets.token_hex(24),
         "POSTGRES_PASSWORD": secrets.token_hex(24),
+        "POSTGRES_USER": "simple_tickets",
+        "POSTGRES_DB": "simple_tickets",
+        "SIMPLETICKETS_APP_DB_PASSWORD": secrets.token_hex(24),
     }
+    env["PGPASSWORD"] = env["SIMPLETICKETS_APP_DB_PASSWORD"]
     port = "8443" if production else "8080"
     override = work / "ports.yml"
     ports = [f"127.0.0.1::{port}"]
@@ -59,12 +63,14 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         str(override),
     ]
 
-    def compose(*args: str, capture: bool = False) -> str:
+    def compose(
+        *args: str, capture: bool = False, overrides: dict[str, str] | None = None
+    ) -> str:
         return (
             subprocess.run(
                 [*base, *args],
                 cwd=ROOT,
-                env=env,
+                env=env | (overrides or {}),
                 text=True,
                 stdout=subprocess.PIPE if capture else None,
                 check=True,
@@ -76,6 +82,81 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         return compose(
             "exec", "-T", "nginx", "sh", "-ec", command, capture=True
         ).strip()
+
+    def app_query(sql: str) -> str:
+        return compose(
+            "exec",
+            "-T",
+            "-e",
+            "PGPASSWORD",
+            "db",
+            "psql",
+            "-XAt",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "simpletickets_app",
+            "-d",
+            "simple_tickets",
+            "-c",
+            sql,
+            capture=True,
+        ).strip()
+
+    def verify_production_db() -> None:
+        assert (
+            compose(
+                "exec", "-T", "web", "printenv", "YESOD_PGUSER", capture=True
+            ).strip()
+            == "simpletickets_app"
+        )
+        role = app_query("""
+            SELECT current_user = 'simpletickets_app'
+                AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolbypassrls
+                         OR rolreplication)
+                AND NOT pg_has_role('simpletickets_schema_owner', 'MEMBER')
+                AND NOT has_database_privilege(current_database(), 'CREATE')
+                AND NOT has_database_privilege(current_database(), 'TEMPORARY')
+                AND NOT has_schema_privilege('public', 'CREATE')
+                AND NOT EXISTS (
+                    SELECT FROM pg_class
+                    WHERE relnamespace = 'public'::regnamespace
+                    AND relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+                )
+                AND NOT has_table_privilege('public.schema_migrations',
+                                            'INSERT, UPDATE, DELETE, TRUNCATE')
+                AND NOT has_table_privilege('public.ticket', 'TRUNCATE, REFERENCES, TRIGGER')
+                AND EXISTS (
+                    SELECT FROM pg_stat_activity
+                    WHERE usename = current_user AND pid <> pg_backend_pid()
+                      AND datname = current_database()
+                )
+            FROM pg_roles WHERE rolname = current_user
+            """)
+        assert role == "t", (
+            "Runtime database role is not restricted or web is not using it"
+        )
+        assert app_query("SELECT version FROM public.schema_migrations") == "1"
+
+    def verify_schema_drift() -> None:
+        # Persistent's information_schema reads need owner visibility into FKs.
+        # This test-only one-shot process must not change the web service login.
+        compose(
+            "run",
+            "--rm",
+            "--no-deps",
+            "--entrypoint",
+            "/app/bin/simple-tickets",
+            "-e",
+            "YESOD_PGUSER=simple_tickets",
+            "-e",
+            "YESOD_PGPASS",
+            "web",
+            "--check-schema-drift",
+            overrides={"YESOD_PGPASS": env["POSTGRES_PASSWORD"]},
+        )
 
     def up() -> str:
         if production:
@@ -379,6 +460,23 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         subprocess.run(
             ["node", "frontend/check-browser.ts", origin], env=env, check=True
         )
+        if production:
+            verify_production_db()
+            verify_schema_drift()
+            ticket_query = (
+                "SELECT id FROM public.ticket "
+                "WHERE subject = 'Disposable Compose verification ticket'"
+            )
+            ticket = app_query(ticket_query)
+            assert ticket.isdecimal(), "Browser ticket creation did not persist one row"
+            compose("run", "--rm", "--no-deps", "migrate")
+            compose("restart", "--timeout", "3", "web")
+            compose("up", "-d", "--wait", "--wait-timeout", "150", "web")
+            verify_production_db()
+            assert app_query(ticket_query) == ticket
+            print(
+                "Production SQL and restricted app role passed drift and restart checks"
+            )
 
         # Exercise a genuine Vite rebuild without modifying the working checkout.
         context = work / "updated"

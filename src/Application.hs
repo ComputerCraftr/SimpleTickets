@@ -23,13 +23,21 @@ module Application (
     db,
 ) where
 
-import Control.Monad.Logger (liftLoc, runLoggingT)
+import Control.Monad.Logger (NoLoggingT, liftLoc, runLoggingT, runNoLoggingT)
 import Database.Indexes (ensureIndexes)
 import Database.Persist.Postgresql (
     createPostgresqlPool,
     pgConnStr,
     pgPoolSize,
     runSqlPool,
+    withPostgresqlConn,
+ )
+import Database.Schema (
+    SchemaMode (..),
+    checkSchemaDrift,
+    parseSchemaMode,
+    printSchemaSQL,
+    requireProductionSchema,
  )
 import Database.Seed (seedDefaultData)
 import Import
@@ -54,6 +62,8 @@ import Network.Wai.Middleware.RequestLogger (
     mkRequestLogger,
     outputFormat,
  )
+import qualified Prelude as P
+import qualified System.Environment as Env
 import System.Log.FastLogger (
     defaultBufSize,
     newStdoutLoggerSet,
@@ -72,6 +82,8 @@ mkYesodDispatch "App" resourcesApp
 
 makeFoundation :: AppSettings -> IO App
 makeFoundation appSettings = do
+    schemaModeValue <- Env.lookupEnv "YESOD_SCHEMA_MODE"
+    schemaMode <- P.either (P.ioError . P.userError) pure $ parseSchemaMode schemaModeValue
     appHttpManager <- getGlobalManager
     appLogger <- newStdoutLoggerSet defaultBufSize >>= makeYesodLogger
     let mkFoundation appConnPool = App{..}
@@ -84,9 +96,10 @@ makeFoundation appSettings = do
                 (pgConnStr $ appDatabaseConf appSettings)
                 (pgPoolSize $ appDatabaseConf appSettings)
 
-    runLoggingT
-        (runSqlPool (runMigration migrateAll >> ensureIndexes >> seedDefaultData) pool)
-        logFunc
+    let prepareSchema = case schemaMode of
+            MigrateSchema -> runMigration migrateAll >> ensureIndexes
+            VerifySchema -> requireProductionSchema
+    runLoggingT (runSqlPool (prepareSchema >> seedDefaultData) pool) logFunc
 
     return $ mkFoundation pool
 
@@ -145,13 +158,25 @@ develMain = develMainHelper getApplicationDev
 
 appMain :: IO ()
 appMain = do
-    settings <-
-        loadYamlSettingsArgs
-            [configSettingsYmlValue]
-            useEnv
-    foundation <- makeFoundation settings
-    app <- makeApplication foundation
-    runSettings (warpSettings foundation) app
+    args <- Env.getArgs
+    case args of
+        ["--print-schema-sql"] -> runSchemaInspector printSchemaSQL
+        ["--check-schema-drift"] -> runSchemaInspector checkSchemaDrift
+        _ -> do
+            settings <-
+                loadYamlSettingsArgs
+                    [configSettingsYmlValue]
+                    useEnv
+            foundation <- makeFoundation settings
+            app <- makeApplication foundation
+            runSettings (warpSettings foundation) app
+
+runSchemaInspector :: ReaderT SqlBackend (NoLoggingT IO) () -> IO ()
+runSchemaInspector inspect = do
+    settings <- loadYamlSettings [] [configSettingsYmlValue] useEnv
+    -- Neither inspector constructs the application foundation or seeds data.
+    runNoLoggingT $ withPostgresqlConn (pgConnStr $ appDatabaseConf settings) $ \backend ->
+        runReaderT inspect backend
 
 getApplicationRepl :: IO (Int, App, Application)
 getApplicationRepl = do

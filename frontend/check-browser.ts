@@ -29,6 +29,24 @@ try {
     assert.equal(response.status(), 200);
     assert(response.request().headers()["x-xsrf-token"]);
     await page.waitForURL("**/tickets");
+    if (origin.protocol === "https:") {
+        const status = await page.evaluate(async () => {
+            const cookie = document.cookie
+                .split("; ")
+                .find((value) => value.startsWith("XSRF-TOKEN="));
+            if (!cookie) throw new Error("Missing browser CSRF cookie");
+            const result = await fetch("/api/tickets", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-XSRF-Token": decodeURIComponent(cookie.slice("XSRF-TOKEN=".length)),
+                },
+                body: JSON.stringify({ subject: "Disposable Compose verification ticket" }),
+            });
+            return result.status;
+        });
+        assert.equal(status, 201);
+    }
     await page.getByRole("link", { name: "Statistics Calendar" }).click();
     await page.waitForURL("**/calendar");
     await page.reload();

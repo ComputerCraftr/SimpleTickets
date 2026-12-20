@@ -18,7 +18,7 @@ fourmolu --mode check src app test
 # Syntax-aware formatters own indentation for language-specific continuations.
 files | xargs -0 "${EDITORCONFIG_CHECKER:-$tools/ec}" -disable-indent-size -exclude '(^|/)(package-lock.json|stack.yaml.lock|favicon.ico)$'
 docker compose --env-file .env.example -f docker-compose.dev.yml config --quiet
-ADMIN_NETWORK=192.0.2.0/24 POSTGRES_PASSWORD=ci-only-db YESOD_ADMIN_PASSWORD=ci-only-admin docker compose --env-file .env.example -f docker-compose.prod.yml config --quiet
+ADMIN_NETWORK=192.0.2.0/24 POSTGRES_PASSWORD=ci-only-db SIMPLETICKETS_APP_DB_PASSWORD=ci-only-app YESOD_ADMIN_PASSWORD=ci-only-admin docker compose --env-file .env.example -f docker-compose.prod.yml config --quiet
 python3 -m unittest discover -s scripts
 scripts/check-nginx.sh
 python3 scripts/check-nginx-traffic.py

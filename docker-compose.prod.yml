@@ -94,9 +94,10 @@ services:
     environment:
       YESOD_PGHOST: db
       YESOD_PGPORT: "5432"
-      YESOD_PGUSER: "${POSTGRES_USER:-simple_tickets}"
-      YESOD_PGPASS: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      YESOD_PGUSER: simpletickets_app
+      YESOD_PGPASS: "${SIMPLETICKETS_APP_DB_PASSWORD:?Set SIMPLETICKETS_APP_DB_PASSWORD}"
       YESOD_PGDATABASE: "${POSTGRES_DB:-simple_tickets}"
+      YESOD_SCHEMA_MODE: verify
       YESOD_ADMIN_EMAIL: "${YESOD_ADMIN_EMAIL:?Set YESOD_ADMIN_EMAIL}"
       YESOD_ADMIN_PASSWORD: "${YESOD_ADMIN_PASSWORD:?Set YESOD_ADMIN_PASSWORD}"
       YESOD_HOST: "127.0.0.1"
@@ -104,10 +105,36 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - frontend
       - backend
     restart: unless-stopped
+
+  migrate:
+    image: postgres:19-alpine
+    user: postgres
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["/bin/sh", "/migration/migrate.sh"]
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: "${POSTGRES_USER:-simple_tickets}"
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      PGDATABASE: "${POSTGRES_DB:-simple_tickets}"
+      SIMPLETICKETS_APP_DB_PASSWORD: "${SIMPLETICKETS_APP_DB_PASSWORD:?Set SIMPLETICKETS_APP_DB_PASSWORD}"
+    volumes:
+      - ./config/postgres/migrate.sh:/migration/migrate.sh:ro
+      - ./sql/migrations:/migration/sql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+    restart: "no"
 
   db:
     image: postgres:19-alpine
@@ -118,7 +145,7 @@ services:
     volumes:
       - db_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-simple_tickets} -d $${POSTGRES_DB:-simple_tickets}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER:-simple_tickets} -d $${POSTGRES_DB:-simple_tickets}"]
       interval: 5s
       timeout: 5s
       retries: 10
