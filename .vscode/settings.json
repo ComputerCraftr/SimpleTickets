@@ -19,5 +19,20 @@
     "haskell.manageHLS": "PATH",
     "haskell.formattingProvider": "fourmolu",
     "haskell.plugin.fourmolu.config.external": true,
-    "ruff.importStrategy": "fromEnvironment"
+    "ruff.importStrategy": "fromEnvironment",
+    "[html]": {
+        "editor.defaultFormatter": "esbenp.prettier-vscode"
+    },
+    "[sql]": {
+        "editor.defaultFormatter": "mtxr.sqltools",
+        "editor.formatOnSave": false
+    },
+    "vue.format.template.enabled": false,
+    "vue.format.script.enabled": false,
+    "vue.format.style.enabled": false,
+    "eslint.format.enable": false,
+    "sqltools.format": {
+        "reservedWordCase": "lower",
+        "linesBetweenQueries": 2
+    }
 }

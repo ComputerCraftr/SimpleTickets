@@ -14,8 +14,8 @@ simple-tickets.cabal
 my-yesod-project.cabal
 
 # Node.js / Frontend build artifacts
-/node_modules/
-/frontend/node_modules/
+/node_modules
+/frontend/node_modules
 /frontend/dist/
 /frontend/coverage/
 /static/dist/

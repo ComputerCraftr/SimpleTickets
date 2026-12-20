@@ -4,6 +4,7 @@
         "esbenp.prettier-vscode",
         "dbaeumer.vscode-eslint",
         "haskell.haskell",
-        "charliermarsh.ruff"
+        "charliermarsh.ruff",
+        "mtxr.sqltools"
     ]
 }

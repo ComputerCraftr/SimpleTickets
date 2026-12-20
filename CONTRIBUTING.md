@@ -56,7 +56,7 @@ BREAKING CHANGE: Package renamed from my-yesod-project to simple-tickets.
 
 ## VS Code
 
-Open the repository root, install the [recommended extensions](.vscode/extensions.json) and run `npm --prefix frontend ci`. Choose the workspace TypeScript version when prompted. Vue (Official) provides language support, ESLint runs from `frontend`, and Prettier formats Vue and TypeScript. Use the [workspace settings](.vscode/settings.json) to keep formatter choices consistent with CI.
+Open the repository root, install the [recommended extensions](.vscode/extensions.json) and run `npm --prefix frontend ci`. Choose the workspace TypeScript version when prompted. Vue (Official) provides language support, ESLint lints from `frontend`, and Prettier alone formats Vue, HTML, and TypeScript. Use SQLTools with lowercase keywords, or set the same keyword casing in DBeaver. SQL format-on-save stays off so opening and saving a released migration cannot restyle it. Use the [workspace settings](.vscode/settings.json) to keep formatter choices consistent with CI.
 
 Put `haskell-language-server-wrapper`, Stack and Fourmolu on the PATH visible to VS Code. Run `haskell-language-server-wrapper --project-ghc-version` in the root to check that the project selects GHC 9.10.3. Use an HLS installation built for that compiler. Restart the Haskell extension after changing toolchains.
 
