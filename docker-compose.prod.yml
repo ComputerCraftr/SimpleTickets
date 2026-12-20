@@ -1,6 +1,9 @@
 services:
   nginx:
-    image: nginx:alpine
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: nginx-runtime
     user: "101:101"
     read_only: true
     cap_drop: [ALL]
@@ -15,12 +18,9 @@ services:
       - "${APP_HTTPS_PORT:-443}:8443"
       - "${APP_HTTPS_PORT:-443}:8443/udp"
     volumes:
-      - ./config/nginx/nginx.prod.conf.template:/etc/nginx/nginx.prod.conf.template:ro
-      - ./config/nginx/docker-entrypoint-tls.sh:/docker-entrypoint-tls.sh:ro
       - certbot_www:/var/www/certbot:ro
       - nginx_tls_public:/etc/nginx/tls:ro
       - nginx_tls_proxy:/etc/nginx/proxy-tls:ro
-    entrypoint: ["/bin/sh", "/docker-entrypoint-tls.sh"]
     depends_on:
       upstream-tls:
         condition: service_started
@@ -79,7 +79,10 @@ services:
   web:
     build:
       context: .
-      dockerfile: Dockerfile.prod
+      dockerfile: Dockerfile
+      target: runtime
+      args:
+        BUILD_MODE: prod
     user: "33:33"
     read_only: true
     cap_drop: [ALL]

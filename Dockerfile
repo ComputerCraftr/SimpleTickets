@@ -39,13 +39,17 @@ COPY --from=dependencies --chown=33:33 /var/www/prebuilt /var/www/.stack
 FROM tools AS backend-build
 ARG TARGETARCH
 ARG GHC_VERSION
+ARG BUILD_MODE=prod
 COPY --chown=33:33 app ./app
 COPY --chown=33:33 src ./src
 COPY --chown=33:33 templates ./templates
 COPY --chown=33:33 config/settings.yml config/models.persistentmodels config/routes.yesodroutes config/favicon.ico config/robots.txt ./config/
-COPY --from=frontend-build --chown=33:33 /app/static/dist ./static/dist
-RUN --mount=type=cache,id=simpletickets-work-${TARGETARCH}-${GHC_VERSION}-prod,target=/app/.stack-work,uid=33,gid=33,mode=0700,sharing=locked \
-    stack --system-ghc --no-install-ghc build --ghc-options=-O2 --copy-bins --local-bin-path /app/bin
+RUN --mount=type=cache,id=simpletickets-work-${TARGETARCH}-${GHC_VERSION}-${BUILD_MODE},target=/app/.stack-work,uid=33,gid=33,mode=0700,sharing=locked \
+    case "$BUILD_MODE" in \
+        dev) optimization=--fast ;; \
+        prod) optimization=--ghc-options=-O2 ;; \
+        *) echo "Expected BUILD_MODE=dev or prod" >&2; exit 1 ;; \
+    esac && stack --system-ghc --no-install-ghc build "$optimization" --copy-bins --local-bin-path /app/bin
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -53,12 +57,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 33 -g 33 -m 0700 /var/lib/simpletickets
 WORKDIR /app
-# Settings and templates are embedded. Only the executable and Vite output ship.
+# Settings and templates are embedded. Only the executable ships in this stage.
 COPY --from=backend-build --chown=0:33 /app/bin/simple-tickets ./bin/simple-tickets
-COPY --from=frontend-build --chown=0:33 /app/static/dist ./static/dist
 RUN chgrp -R 33 /app \
     && find /app -type d -exec chmod 0550 {} + \
-    && find /app/static -type f -exec chmod 0440 {} + \
     && chmod 0550 /app/bin/simple-tickets
 ENV LANG=C.UTF-8 YESOD_SESSION_KEY_FILE=/var/lib/simpletickets/client_session_key.aes
 USER 33:33
@@ -66,3 +68,20 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["curl", "-fsS", "http://127.0.0.1:3000/api/health"]
 CMD ["/bin/sh", "-c", "umask 077 && exec /app/bin/simple-tickets"]
+
+# Publish a complete release before atomically switching the development pointer.
+FROM node:${NODE_VERSION}-alpine AS asset-publisher
+RUN install -d -o node -g node /publish
+COPY --from=frontend-build /app/static/dist /app/static/dist
+COPY --chown=0:1000 --chmod=0440 frontend/publish.ts /app/publish.ts
+USER node
+CMD ["node", "/app/publish.ts"]
+
+FROM nginx:alpine AS nginx-runtime
+COPY --chown=0:101 --chmod=0440 config/nginx/nginx.prod.conf.template /etc/nginx/nginx.prod.conf.template
+COPY --chown=0:101 --chmod=0440 config/nginx/docker-entrypoint-tls.sh /docker-entrypoint-tls.sh
+COPY --from=frontend-build --chown=0:101 /app/static/dist /srv/www/static/dist
+RUN find /srv/www/static/dist -type d -exec chmod 0550 {} + \
+    && find /srv/www/static/dist -type f -exec chmod 0440 {} +
+USER 101:101
+ENTRYPOINT ["/bin/sh", "/docker-entrypoint-tls.sh"]

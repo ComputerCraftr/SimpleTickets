@@ -12,15 +12,36 @@ services:
       - "127.0.0.1:${APP_PORT:-80}:8080"
     volumes:
       - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - frontend_assets:/srv/www/static:ro
     depends_on:
-      - web
+      web:
+        condition: service_healthy
+      assets:
+        condition: service_completed_successfully
     networks:
       - frontend
+
+  assets:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: asset-publisher
+    network_mode: none
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - frontend_assets:/publish
+    restart: "no"
 
   web:
     build:
       context: .
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile
+      target: runtime
+      args:
+        BUILD_MODE: dev
     user: "33:33"
     read_only: true
     cap_drop: [ALL]
@@ -65,6 +86,7 @@ services:
       - "5432"
 
 volumes:
+  frontend_assets:
   session_keys_dev:
   db_data:
 

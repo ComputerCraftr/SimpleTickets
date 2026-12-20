@@ -1,5 +1,5 @@
 # Explicit build inputs. Runtime secrets, local credentials, Git metadata,
-# caches and infrastructure configuration stay outside the build context.
+# caches and deployment secrets stay outside the build context.
 **
 !stack.yaml
 !stack.yaml.lock
@@ -20,3 +20,6 @@
 !frontend/src/**/*.css
 !frontend/src/**/*.vue
 !frontend/src/**/*.ts
+!frontend/publish.ts
+!config/nginx/nginx.prod.conf.template
+!config/nginx/docker-entrypoint-tls.sh
