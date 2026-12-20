@@ -65,3 +65,6 @@ cabal.project.local~
 /.idea/
 /.vscode/
 .HTF/
+
+# Local upstream TLS certificates and private keys
+.secrets/

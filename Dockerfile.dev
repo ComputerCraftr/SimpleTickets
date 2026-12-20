@@ -1,39 +1,54 @@
-# Build arguments for toolchain versions
 ARG GHC_VERSION=9.10.3
 ARG NODE_VERSION=24
 ARG LTS_RESOLVER=lts-24.72
 
-FROM haskell:${GHC_VERSION}-slim-bookworm
+FROM node:${NODE_VERSION}-alpine AS frontend-build
+RUN install -d -o node -g node /app /app/frontend
+WORKDIR /app/frontend
+USER node
+COPY --chown=node:node frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY --chown=node:node frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY --chown=node:node frontend/src ./src
+RUN npm run build
 
-ARG NODE_VERSION
+FROM haskell:${GHC_VERSION}-slim-bookworm AS tools
 ARG LTS_RESOLVER
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgmp-dev \
-    libffi-dev \
-    zlib1g-dev \
-    libncurses-dev \
-    libpq-dev \
-    postgresql-client \
-    curl \
-    ca-certificates \
-    gnupg \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install Node.js LTS for building and testing the Vue 3 + Tailwind CSS v4 frontend
-RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
-    && rm -rf /var/lib/apt/lists/*
-
+    libgmp-dev libffi-dev zlib1g-dev libncurses-dev libpq-dev ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 33 -g 33 -m 0700 /app /var/www
+ENV HOME=/var/www
+USER 33:33
 WORKDIR /app
+COPY --chown=33:33 stack.yaml stack.yaml.lock package.yaml ./
+RUN stack setup --resolver "${LTS_RESOLVER}" \
+    && stack build --resolver "${LTS_RESOLVER}" --only-dependencies --test --no-run-tests
 
-COPY stack.yaml package.yaml ./
-RUN stack setup --resolver ${LTS_RESOLVER} \
-    && stack build --resolver ${LTS_RESOLVER} --only-dependencies --test --no-run-tests
+FROM tools AS backend-build
+COPY --chown=33:33 app ./app
+COPY --chown=33:33 src ./src
+COPY --chown=33:33 templates ./templates
+COPY --chown=33:33 config/settings.yml config/models.persistentmodels config/routes.yesodroutes config/favicon.ico config/robots.txt ./config/
+COPY --from=frontend-build --chown=33:33 /app/static/dist ./static/dist
+RUN stack build --fast --copy-bins --local-bin-path /app/bin
 
-COPY frontend/package.json frontend/package-lock.json ./frontend/
-RUN npm --prefix frontend ci
-
+FROM debian:bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgmp10 libpq5 ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o 33 -g 33 -m 0700 /var/lib/simpletickets
+WORKDIR /app
+# Settings and templates are embedded. Only the executable and Vite output ship.
+COPY --from=backend-build --chown=0:33 /app/bin/simple-tickets ./bin/simple-tickets
+COPY --from=frontend-build --chown=0:33 /app/static/dist ./static/dist
+RUN chgrp -R 33 /app \
+    && find /app -type d -exec chmod 0550 {} + \
+    && find /app/static -type f -exec chmod 0440 {} + \
+    && chmod 0550 /app/bin/simple-tickets
+ENV LANG=C.UTF-8 YESOD_SESSION_KEY_FILE=/var/lib/simpletickets/client_session_key.aes
+USER 33:33
 EXPOSE 3000
-
-CMD ["sh", "-c", "npm --prefix frontend run build && stack build --fast && stack exec -- simple-tickets"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["curl", "-fsS", "http://127.0.0.1:3000/api/health"]
+CMD ["/bin/sh", "-c", "umask 077 && exec /app/bin/simple-tickets"]

@@ -1,36 +1,17 @@
-# Build arguments for versions
 ARG GHC_VERSION=9.10.3
-ARG NODE_VERSION=24
-ARG LTS_RESOLVER=lts-24.72
+FROM haskell:${GHC_VERSION}-slim-bookworm AS generator
+# The upstream scaffold predates the application dependency upgrades.
+ARG LTS_RESOLVER=lts-19.33
 ARG PROJECT_NAME=simple-tickets
 ARG TEMPLATE=yesodweb/postgres
 
-FROM haskell:${GHC_VERSION}-slim-bookworm AS build
-
-ARG NODE_VERSION
-ARG LTS_RESOLVER
-ARG PROJECT_NAME
-ARG TEMPLATE
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgmp-dev \
-    libffi-dev \
-    zlib1g-dev \
-    libncurses-dev \
-    libpq-dev \
-    curl \
-    ca-certificates \
-    gnupg \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN curl -fsSL https://deb.nodesource.com/setup_${NODE_VERSION}.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
-    && rm -rf /var/lib/apt/lists/*
-
+RUN install -d -o 33 -g 33 -m 0700 /output /var/www
+ENV HOME=/var/www
+USER 33:33
 WORKDIR /output
+RUN stack new "${PROJECT_NAME}" "${TEMPLATE}" --resolver "${LTS_RESOLVER}" --bare
 
-RUN stack new "${PROJECT_NAME}" "${TEMPLATE}" --resolver "${LTS_RESOLVER}" --bare \
-    && stack setup --resolver "${LTS_RESOLVER}" \
-    && stack build --resolver "${LTS_RESOLVER}"
-
-CMD ["/bin/sh", "-c", "cp -r /output/. /app/"]
+# Export files through BuildKit without mounting the checkout in a container.
+FROM scratch AS scaffold
+COPY --from=generator --chown=33:33 /output/ /
+USER 33:33
