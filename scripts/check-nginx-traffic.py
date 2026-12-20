@@ -9,29 +9,33 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from http.client import HTTPResponse
 from pathlib import Path
+from typing import cast
 
 root = Path(__file__).resolve().parent.parent
 name = "simpletickets-check-" + uuid.uuid4().hex[:10]
 
 
-def docker(*args):
+def docker(*args: str) -> str:
     return subprocess.run(
         ["docker", *args], check=True, text=True, capture_output=True
     ).stdout.strip()
 
 
-def request(port, path, headers=None):
+def request(
+    port: int, path: str, headers: dict[str, str] | None = None
+) -> HTTPResponse | urllib.error.HTTPError:
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}", headers=headers or {}
     )
     try:
-        return urllib.request.urlopen(req, timeout=3)
+        return cast(HTTPResponse, urllib.request.urlopen(req, timeout=3))
     except urllib.error.HTTPError as error:
         return error
 
 
-def connect(port):
+def connect(port: int) -> socket.socket:
     for attempt in range(50):
         try:
             return socket.create_connection(("127.0.0.1", port), timeout=3)
@@ -39,6 +43,8 @@ def connect(port):
             if attempt == 49:
                 raise
             time.sleep(0.1)
+
+    raise TimeoutError("Proxy did not accept connections")
 
 
 with tempfile.TemporaryDirectory(dir=root) as directory:
@@ -312,14 +318,16 @@ with tempfile.TemporaryDirectory(dir=root) as directory:
         tls.sendall(
             b"GET /tickets HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n"
         )
-        response = b""
+        response_bytes = b""
         while True:
             chunk = tls.recv(4096)
             if not chunk:
                 break
-            response += chunk
+            response_bytes += chunk
         tls.close()
-        assert b"502 Bad Gateway" in response and b"/tickets|" not in response
+        assert (
+            b"502 Bad Gateway" in response_bytes and b"/tickets|" not in response_bytes
+        )
         print("Upstream mTLS rejects missing client identity and untrusted server")
     except Exception:
         subprocess.run(["docker", "logs", name + "-prod"], check=False)

@@ -40,7 +40,7 @@ The backend checks permissions on each request. Impersonation cannot grant permi
 
 ## Deploy a fresh HTTPS instance
 
-Use a separate host or Compose project for production. Point the public DNS name to the host. Make TCP ports 80 and 443 reachable and allow UDP 443 for HTTP/3. The standalone HTTP-01 listener needs port 80 free during bootstrap. Review the [CIS NGINX v3.1.0 checklist](docs/CIS.md) and the deployment-specific items before accepting traffic.
+Install Python 3.11 or newer and OpenSSL on the host for certificate setup. Use a separate host or Compose project for production. Point the public DNS name to the host. Make TCP ports 80 and 443 reachable and allow UDP 443 for HTTP/3. The standalone HTTP-01 listener needs port 80 free during bootstrap. Review the [CIS NGINX v3.1.0 checklist](docs/CIS.md) and the deployment-specific items before accepting traffic.
 
 1. Copy `.env.example` to a new `.env` with mode 600. Set `ADMIN_NETWORK` to the trusted administrator IP or CIDR seen by the edge proxy. Verify the source address before deploying behind NAT. Access to `/admin` and `/api/admin/` requires that network as well as application permissions. Set `DOMAIN_NAME`, `CERTBOT_EMAIL`, `YESOD_ADMIN_EMAIL`, `YESOD_ADMIN_PASSWORD` and `POSTGRES_PASSWORD`. Supply unique, random passwords and keep this file private. The app reads bootstrap settings on every start.
 2. Set the shell variables below to match the non-secret values in that file. Compose loads the remaining values from `.env`. Use a separate staging project, volumes and credentials for a rehearsal with `CERTBOT_STAGING=1`.
