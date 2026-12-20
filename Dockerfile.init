@@ -3,7 +3,8 @@ FROM haskell:${GHC_VERSION}-slim-bookworm AS generator
 # The upstream scaffold predates the application dependency upgrades.
 ARG LTS_RESOLVER=lts-19.33
 ARG PROJECT_NAME=simple-tickets
-ARG TEMPLATE=yesodweb/postgres
+# Fetch the pinned template directly to avoid anonymous GitHub API limits.
+ARG TEMPLATE=https://raw.githubusercontent.com/yesodweb/stack-templates/3410ca56133a1da1bce6d1bc558c2ccae258f6ce/postgres.hsfiles
 
 RUN install -d -o 33 -g 33 -m 0700 /output /var/www
 ENV HOME=/var/www
