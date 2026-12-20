@@ -6,7 +6,6 @@ dependencies:
 - yesod >=1.6 && <1.7
 - yesod-core >=1.6 && <1.7
 - yesod-auth >=1.6 && <1.7
-- yesod-static >=1.6 && <1.7
 - yesod-form >=1.7 && <1.8
 - classy-prelude >=1.5 && <1.6
 - classy-prelude-conduit >=1.5 && <1.6
@@ -17,7 +16,6 @@ dependencies:
 - persistent-postgresql >=2.13
 - template-haskell
 - shakespeare >=2.1
-- hjsmin >=0.1
 - monad-control >=0.3
 - wai-extra >=3.1
 - yaml >=0.11

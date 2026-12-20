@@ -7,27 +7,18 @@ import TestImport
 
 spec :: Spec
 spec = withApp $ do
-    describe "SPA shell and health endpoints" $ do
-        it "serves the Vue SPA shell at /" $ do
+    describe "CSRF bootstrap" $ do
+        it "returns the token names" $ do
+            get ApiCsrfR
+            statusIs 200
+            bodyContains "\"cookie\":\"XSRF-TOKEN\""
+            bodyContains "\"header\":\"x-xsrf-token\""
+
+        it "leaves the home page to NGINX" $ do
             get HomeR
-            statusIs 200
-            bodyContains "SimpleTickets"
-            bodyContains "csrf-header"
-            bodyContains "darkreader-lock"
-            bodyContains "https://www.enable-javascript.com/"
+            statusIs 404
 
-        it "serves the SPA shell on /tickets, /calendar, /login, /signup, and /admin" $ do
-            get TicketsPageR
-            statusIs 200
-            get CalendarPageR
-            statusIs 200
-            get LoginPageR
-            statusIs 200
-            get SignupPageR
-            statusIs 200
-            get AdminPageR
-            statusIs 200
-
+    describe "Health and lookup endpoints" $ do
         it "returns 200 OK from /api/health" $ do
             get ApiHealthR
             statusIs 200

@@ -102,7 +102,7 @@ adminCredentials = do
 -- | Fetches the CSRF cookie required before unsafe-method JSON API requests.
 primeCsrf :: YesodExample App ()
 primeCsrf = do
-    get ApiHealthR
+    get ApiCsrfR
     statusIs 200
 
 -- | Signs in through the unified JSON auth API and asserts a 200 session response.

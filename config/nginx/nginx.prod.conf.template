@@ -13,6 +13,14 @@ events {
 }
 
 http {
+    # Only successful static responses get a cache policy. Keep security
+    # headers at server scope so every location inherits them.
+    map $uri $frontend_cache {
+        default "";
+        /static/dist/index.html "no-store";
+        ~^/static/dist/assets/ "public, max-age=31536000, immutable";
+    }
+
     client_body_temp_path /tmp/client_temp;
     proxy_temp_path /tmp/proxy_temp;
     fastcgi_temp_path /tmp/fastcgi_temp;
@@ -183,22 +191,17 @@ http {
         location @error_503 { default_type text/plain; return 503 "Request failed (503).\n"; }
         location @error_504 { default_type text/plain; return 504 "Request failed (504).\n"; }
 
+        root /srv/www;
+        add_header Cache-Control $frontend_cache;
+
         # Content-hashed Vite assets with immutable caching + preserved security headers
         location /static/dist/assets/ {
-            proxy_pass https://yesod_backend;
-            add_header Cache-Control "public, max-age=31536000, immutable" always;
-            add_header Alt-Svc 'h3=":443"; ma=86400' always;
-            add_header Strict-Transport-Security "max-age=63072000; includeSubDomains; preload" always;
-            add_header X-Content-Type-Options "nosniff" always;
-            add_header X-Frame-Options "SAMEORIGIN" always;
-            add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-            add_header Permissions-Policy "geolocation=(), microphone=(), camera=(), payment=()" always;
-            add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests;" always;
+            try_files $uri =404;
         }
 
         # Only trusted source addresses may reach the administration API.
         # Keep the public auth endpoint for stopping impersonation reachable.
-        location ~ ^/(?:api/)?admin(?:/|$) {
+        location ~ ^/api/admin(?:/|$) {
             allow ${ADMIN_NETWORK};
             deny all;
             limit_req zone=api_rate_limit burst=40 nodelay;
@@ -220,9 +223,18 @@ http {
             proxy_pass https://yesod_backend;
         }
 
-        # SPA routes and Yesod auth
-        location / {
-            proxy_pass https://yesod_backend;
+        location = /admin {
+            allow ${ADMIN_NETWORK};
+            deny all;
+            try_files /static/dist/index.html =503;
         }
+
+        location /auth/ { proxy_pass https://yesod_backend; }
+        location = /favicon.ico { proxy_pass https://yesod_backend; }
+        location = /robots.txt { proxy_pass https://yesod_backend; }
+        location ~ ^/(?:|login|signup|tickets|calendar)$ {
+            try_files /static/dist/index.html =503;
+        }
+        location / { return 404; }
     }
 }

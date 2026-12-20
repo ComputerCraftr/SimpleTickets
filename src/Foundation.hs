@@ -16,17 +16,14 @@ import Database.Persist.Sql (ConnectionPool, runSqlPool)
 import Import.NoFoundation
 import qualified System.Environment as Env
 import Text.Hamlet (hamletFile)
-import Text.Jasmine (minifym)
 
 import qualified Data.CaseInsensitive as CI
 import qualified Data.Text.Encoding as TE
 import Yesod.Core.Types (Logger)
 import qualified Yesod.Core.Unsafe as Unsafe
-import Yesod.Default.Util (addStaticContentExternal)
 
 data App = App
     { appSettings :: AppSettings
-    , appStatic :: Static
     , appConnPool :: ConnectionPool
     , appHttpManager :: Manager
     , appLogger :: Logger
@@ -68,25 +65,6 @@ instance Yesod App where
 
     isAuthorized :: Route App -> Bool -> Handler AuthResult
     isAuthorized _ _ = return Authorized
-
-    addStaticContent ::
-        Text ->
-        Text ->
-        LByteString ->
-        Handler (Maybe (Either Text (Route App, [(Text, Text)])))
-    addStaticContent ext mime content = do
-        master <- getYesod
-        let staticDir = appStaticDir $ appSettings master
-        addStaticContentExternal
-            minifym
-            genFileName
-            staticDir
-            (StaticR . flip StaticRoute [])
-            ext
-            mime
-            content
-      where
-        genFileName lbs = "autogen-" ++ base64md5 lbs
 
     shouldLogIO :: App -> LogSource -> LogLevel -> IO Bool
     shouldLogIO app _source level =

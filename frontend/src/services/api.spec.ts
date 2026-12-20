@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, requestJson } from "./api";
+import { ApiError, bootstrapCsrf, requestJson } from "./api";
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -8,6 +8,23 @@ afterEach(() => {
     document.head
         .querySelectorAll('meta[name="csrf-header"], meta[name="csrf-cookie"]')
         .forEach((el) => el.remove());
+});
+
+describe("bootstrapCsrf", () => {
+    it("rejects a missing cookie, invalid metadata or failed bootstrap", async () => {
+        const names = { header: "X-Custom-CSRF", cookie: "custom-token" };
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(Response.json(names))
+            .mockResolvedValueOnce(Response.json({ ...names, header: "" }))
+            .mockResolvedValueOnce(new Response(null, { status: 503 }));
+        vi.stubGlobal("fetch", fetchMock);
+        await expect(bootstrapCsrf()).rejects.toThrow("Invalid session bootstrap");
+        document.cookie = "custom-token=hello%20world; path=/";
+        await expect(bootstrapCsrf()).rejects.toThrow("Invalid session bootstrap");
+        await expect(bootstrapCsrf()).rejects.toThrow("Unable to initialize the session");
+        expect(document.querySelector('meta[name="csrf-header"]')).toBeNull();
+    });
 });
 
 describe("requestJson", () => {

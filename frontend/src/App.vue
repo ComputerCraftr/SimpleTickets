@@ -139,7 +139,7 @@ onMounted(() => {
                         >
                             Statistics Calendar
                         </RouterLink>
-                        <RouterLink
+                        <a
                             v-if="
                                 session.permissions?.some((permission) =>
                                     [
@@ -149,8 +149,8 @@ onMounted(() => {
                                     ].includes(permission),
                                 )
                             "
-                            to="/admin"
-                            >Administration</RouterLink
+                            href="/admin"
+                            >Administration</a
                         >
                         <RouterLink v-if="!session.authenticated" to="/login">Sign in</RouterLink>
                         <button v-else type="button" @click="signOut">Sign out</button>

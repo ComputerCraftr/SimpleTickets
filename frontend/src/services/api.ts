@@ -29,6 +29,30 @@ function getCookie(name: string): string | null {
     return null;
 }
 
+export async function bootstrapCsrf(): Promise<void> {
+    const response = await fetch("/api/csrf", { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) throw new Error("Unable to initialize the session");
+    const names: { header: string; cookie: string } = await response.json();
+    if (
+        typeof names.header !== "string" ||
+        !/^X-[A-Za-z0-9-]+$/i.test(names.header) ||
+        typeof names.cookie !== "string" ||
+        !/^[A-Za-z0-9_-]+$/.test(names.cookie) ||
+        !getCookie(names.cookie)
+    ) {
+        throw new Error("Invalid session bootstrap");
+    }
+    for (const [name, content] of [
+        ["csrf-header", names.header],
+        ["csrf-cookie", names.cookie],
+    ]) {
+        const meta = document.createElement("meta");
+        meta.name = name;
+        meta.content = content;
+        document.head.appendChild(meta);
+    }
+}
+
 function csrfHeaders(): Record<string, string> {
     const headerName = getMetaContent("csrf-header", "X-XSRF-TOKEN");
     const cookieName = getMetaContent("csrf-cookie", "XSRF-TOKEN");
@@ -205,7 +229,6 @@ export function fetchReports(filters: StatsFilters) {
 }
 
 export async function login(email: string, password: string) {
-    await requestJson("/api/health");
     return requestJson<import("../composables/useAuth").AuthSession>("/api/auth/login", {
         method: "POST",
         body: JSON.stringify({ email, password }),

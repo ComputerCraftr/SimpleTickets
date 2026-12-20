@@ -25,7 +25,6 @@ async function submit() {
     busy.value = true;
     error.value = "";
     try {
-        await requestJson("/api/health");
         await requestJson("/api/auth/signup", {
             method: "POST",
             body: JSON.stringify({

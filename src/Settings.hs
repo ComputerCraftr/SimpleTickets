@@ -5,7 +5,7 @@
 {-# LANGUAGE NoImplicitPrelude #-}
 
 {- | Settings are centralized, as much as possible, into this file. This
-includes database connection settings, static file locations, etc.
+includes database connection and server settings.
 In addition, you can configure a number of different aspects of Yesod
 by overriding methods in the Yesod typeclass. That instance is
 declared in the Foundation.hs file.
@@ -24,7 +24,7 @@ import Data.Aeson (
 import Data.FileEmbed (embedFile)
 import Data.Yaml (decodeEither')
 import Database.Persist.Postgresql (PostgresConf)
-import Language.Haskell.TH.Syntax (Exp, Name, Q)
+import Language.Haskell.TH.Syntax (Exp, Q)
 import Network.Wai.Handler.Warp (HostPreference)
 import Yesod.Default.Config2 (applyEnvValue, configSettingsYml)
 import Yesod.Default.Util (
@@ -38,9 +38,7 @@ loaded from various sources: defaults, environment variables, config files,
 theoretically even a database.
 -}
 data AppSettings = AppSettings
-    { appStaticDir :: String
-    -- ^ Directory from which to serve static files.
-    , appDatabaseConf :: PostgresConf
+    { appDatabaseConf :: PostgresConf
     -- ^ Configuration settings for accessing the database.
     , appRoot :: Maybe Text
     {- ^ Base for all generated URLs. If @Nothing@, determined
@@ -60,10 +58,6 @@ data AppSettings = AppSettings
     -- ^ Should all log messages be displayed?
     , appReloadTemplates :: Bool
     -- ^ Use the reload version of templates
-    , appMutableStatic :: Bool
-    -- ^ Assume that files in the static dir may change after compilation
-    , appSkipCombining :: Bool
-    -- ^ Perform no stylesheet/script combining
     , -- Example app-specific configuration values.
       appCopyright :: Text
     -- ^ Copyright text to appear in the footer of the page
@@ -83,7 +77,6 @@ defaultDev = False
 
 instance FromJSON AppSettings where
     parseJSON = withObject "AppSettings" $ \o -> do
-        appStaticDir <- o .: "static-dir"
         appDatabaseConf <- o .: "database"
         appRoot <- o .:? "approot"
         appHost <- fromString <$> o .: "host"
@@ -95,8 +88,6 @@ instance FromJSON AppSettings where
         appDetailedRequestLogging <- o .:? "detailed-logging" .!= dev
         appShouldLogAll <- o .:? "should-log-all" .!= dev
         appReloadTemplates <- o .:? "reload-templates" .!= dev
-        appMutableStatic <- o .:? "mutable-static" .!= dev
-        appSkipCombining <- o .:? "skip-combining" .!= dev
 
         appCopyright <- o .: "copyright"
         appAnalytics <- o .:? "analytics"
@@ -114,10 +105,6 @@ https://github.com/yesodweb/yesod/wiki/Overriding-widgetFile
 -}
 widgetFileSettings :: WidgetFileSettings
 widgetFileSettings = def
-
--- | How static files should be combined.
-combineSettings :: CombineSettings
-combineSettings = def
 
 -- The rest of this file contains settings which rarely need changing by a
 -- user.
@@ -146,21 +133,3 @@ compileTimeAppSettings =
     case fromJSON $ applyEnvValue False mempty configSettingsYmlValue of
         Error e -> error e
         Success settings -> settings
-
--- The following two functions can be used to combine multiple CSS or JS files
--- at compile time to decrease the number of http requests.
--- Sample usage (inside a Widget):
---
--- > $(combineStylesheets 'StaticR [style1_css, style2_css])
-
-combineStylesheets :: Name -> [Route Static] -> Q Exp
-combineStylesheets =
-    combineStylesheets'
-        (appSkipCombining compileTimeAppSettings)
-        combineSettings
-
-combineScripts :: Name -> [Route Static] -> Q Exp
-combineScripts =
-    combineScripts'
-        (appSkipCombining compileTimeAppSettings)
-        combineSettings
