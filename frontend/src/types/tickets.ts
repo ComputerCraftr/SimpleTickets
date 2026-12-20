@@ -58,6 +58,7 @@ export interface CompanyItem {
 }
 
 export interface MetaResponse {
+    siteLocations?: { id: number; name: string; companyId: number; companyName?: string }[];
     statuses: TicketStatusItem[];
     priorities: TicketPriorityItem[];
     types: TicketTypeItem[];
@@ -70,6 +71,13 @@ export interface MetaResponse {
 }
 
 export interface TicketSummary {
+    requesterId: number | null;
+    siteLocationId: number | null;
+    siteLocationName: string | null;
+    siteLocationCode: string | null;
+    siteAddressSummary: string | null;
+    companyId: number | null;
+    companyName: string | null;
     id: number;
     subject: string;
     createdAt: string;
@@ -164,6 +172,8 @@ export interface CalendarStatsResponse {
 }
 
 export interface TicketSearchParams {
+    siteLocationId?: string;
+    companyId?: string;
     ticketId?: string;
     subject?: string;
     body?: string;
@@ -177,6 +187,7 @@ export interface TicketSearchParams {
 }
 
 export interface CreateTicketPayload {
+    siteLocationId?: number;
     subject: string;
     body?: string;
     customerId?: number | null;

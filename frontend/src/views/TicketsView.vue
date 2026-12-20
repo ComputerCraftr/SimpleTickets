@@ -11,6 +11,8 @@ import {
     searchTickets,
     updateTicket,
 } from "../services/api";
+import { useAuth } from "../composables/useAuth";
+
 import { sanitizeTicketHtml } from "../services/sanitizeHtml";
 import type { MetaResponse, TicketDetail, TicketSummary, TicketThread } from "../types/tickets";
 import BaseCard from "../components/ui/BaseCard.vue";
@@ -23,6 +25,9 @@ import LoadingSpinner from "../components/ui/LoadingSpinner.vue";
 import PaginatedList from "../components/ui/PaginatedList.vue";
 
 const route = useRoute();
+const { session } = useAuth();
+const isCustomer = computed(() => !session.value.permissions?.includes("tickets.manage"));
+const sites = computed(() => meta.value.siteLocations ?? []);
 
 type ViewMode = "search" | "list" | "detail" | "create";
 
@@ -66,6 +71,7 @@ const showAllThreads = ref(false);
 const createForm = reactive({
     subject: "",
     body: "",
+    siteLocationId: "",
     customerFirstName: "",
     customerLastName: "",
     customerEmail: "",
@@ -180,6 +186,9 @@ const handleCreateSubmit = async () => {
             .filter(Boolean);
 
         const created = await createTicket({
+            siteLocationId: createForm.siteLocationId
+                ? Number(createForm.siteLocationId)
+                : undefined,
             subject: createForm.subject.trim(),
             body: createForm.body.trim() || undefined,
             customerFirstName: createForm.customerFirstName.trim() || undefined,
@@ -236,8 +245,9 @@ const handleReplySubmit = async () => {
     try {
         await createTicketThread(selectedTicket.value.ticket.id, {
             body: replyForm.body.trim(),
-            threadTypeName: replyForm.threadTypeName,
-            statusId: replyForm.statusId ? Number(replyForm.statusId) : undefined,
+            threadTypeName: isCustomer.value ? "Message" : replyForm.threadTypeName,
+            statusId:
+                !isCustomer.value && replyForm.statusId ? Number(replyForm.statusId) : undefined,
         });
         replyForm.body = "";
         const refreshed = await fetchTicketDetail(selectedTicket.value.ticket.id);
@@ -380,7 +390,12 @@ watch(
                     title="Support Tickets"
                     description="Search tickets by ID, subject, response body, status, priority, or date, or open a new ticket."
                 />
-                <PrimaryButton variant="secondary" size="sm" @click="viewMode = 'create'">
+                <PrimaryButton
+                    v-if="session.permissions?.includes('tickets.create')"
+                    variant="secondary"
+                    size="sm"
+                    @click="viewMode = 'create'"
+                >
                     New Ticket
                 </PrimaryButton>
             </div>
@@ -560,7 +575,20 @@ watch(
                     />
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                    <label for="createSite">Where did the issue occur?</label>
+                    <select
+                        class="block w-full rounded-md border border-slate-400 p-2 dark:bg-slate-900"
+                        id="createSite"
+                        v-model="createForm.siteLocationId"
+                    >
+                        <option value="">Select a site</option>
+                        <option v-for="site in sites" :key="site.id" :value="String(site.id)">
+                            {{ [site.companyName, site.name].filter(Boolean).join(" — ") }}
+                        </option>
+                    </select>
+                </div>
+                <div v-if="!isCustomer" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                         <InputLabel for-id="createCustomerFirst" value="Customer First Name" />
                         <TextInput
@@ -698,6 +726,15 @@ watch(
                         <div
                             class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-slate-700 dark:text-slate-200"
                         >
+                            <span
+                                v-if="ticket.companyName || ticket.siteLocationName"
+                                class="rounded bg-brand-100 px-2 py-1 text-xs font-semibold text-brand-900 dark:bg-brand-900 dark:text-brand-100"
+                                >{{
+                                    [ticket.companyName, ticket.siteLocationName]
+                                        .filter(Boolean)
+                                        .join(" · ")
+                                }}</span
+                            >
                             <span v-if="ticket.customerName"
                                 >Customer: {{ ticket.customerName }}</span
                             >
@@ -738,6 +775,21 @@ watch(
                         <span v-if="selectedTicket.ticket.statusName">{{
                             selectedTicket.ticket.statusName
                         }}</span>
+                        <span
+                            v-if="
+                                selectedTicket.ticket.companyName ||
+                                selectedTicket.ticket.siteLocationName
+                            "
+                            class="rounded bg-brand-100 px-2 py-1 text-xs font-semibold text-brand-900 dark:bg-brand-900 dark:text-brand-100"
+                            >{{
+                                [
+                                    selectedTicket.ticket.companyName,
+                                    selectedTicket.ticket.siteLocationName,
+                                ]
+                                    .filter(Boolean)
+                                    .join(" · ")
+                            }}</span
+                        >
                         <span v-if="selectedTicket.ticket.customerName">
                             &bull; {{ selectedTicket.ticket.customerName }}
                         </span>
@@ -760,7 +812,12 @@ watch(
                     <PrimaryButton size="sm" variant="inverse" @click="backToSearch">
                         Back to Search
                     </PrimaryButton>
-                    <PrimaryButton size="sm" variant="danger" @click="handleDeleteTicket">
+                    <PrimaryButton
+                        v-if="session.permissions?.includes('tickets.manage')"
+                        size="sm"
+                        variant="danger"
+                        @click="handleDeleteTicket"
+                    >
                         Delete
                     </PrimaryButton>
                 </div>
@@ -850,7 +907,10 @@ watch(
                 </div>
 
                 <form
-                    v-if="meta.statuses.length > 0 || meta.priorities.length > 0"
+                    v-if="
+                        session.permissions?.includes('tickets.manage') &&
+                        (meta.statuses.length > 0 || meta.priorities.length > 0)
+                    "
                     @submit.prevent="handleUpdateMeta"
                     class="pt-4 border-t border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
                 >
@@ -899,7 +959,7 @@ watch(
                     </h2>
 
                     <PrimaryButton
-                        v-if="hiddenThreadCount > 0"
+                        v-if="!isCustomer && hiddenThreadCount > 0"
                         size="sm"
                         variant="secondary"
                         :aria-pressed="showAllThreads"
@@ -964,11 +1024,13 @@ watch(
                             </time>
                         </div>
 
+                        <!-- eslint-disable vue/no-v-html -- sanitizeTicketHtml uses DOMPurify -->
                         <div
                             v-if="thread.body && thread.body.trim() !== ''"
                             class="ticket-html-body bg-white text-slate-900 rounded border border-slate-200 dark:border-slate-600 p-4 overflow-x-auto wrap-break-word text-sm leading-relaxed"
                             v-html="sanitizeTicketHtml(thread.body)"
                         ></div>
+                        <!-- eslint-enable vue/no-v-html -->
                         <p v-else class="text-sm italic text-slate-700 dark:text-slate-300">
                             No message body.
                         </p>
@@ -1017,7 +1079,7 @@ watch(
                         Add Response or Note
                     </h3>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div>
+                        <div v-if="!isCustomer">
                             <InputLabel for-id="replyType" value="Response Type" />
                             <select
                                 id="replyType"
@@ -1028,7 +1090,7 @@ watch(
                                 <option value="Note">Internal Note</option>
                             </select>
                         </div>
-                        <div>
+                        <div v-if="!isCustomer">
                             <InputLabel for-id="replyStatus" value="Set Status (Optional)" />
                             <select
                                 id="replyStatus"

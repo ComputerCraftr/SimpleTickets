@@ -1,8 +1,15 @@
 import { createRouter, createWebHistory } from "vue-router";
+import AdminAccountsView from "../views/AdminAccountsView.vue";
+import SignupView from "../views/SignupView.vue";
+import LoginView from "../views/LoginView.vue";
+import { useAuth } from "../composables/useAuth";
 import TicketsView from "../views/TicketsView.vue";
 import CalendarStatsView from "../views/CalendarStatsView.vue";
 
 export const routes = [
+    { path: "/admin", name: "admin", component: AdminAccountsView },
+    { path: "/login", name: "login", component: LoginView },
+    { path: "/signup", name: "signup", component: SignupView },
     {
         path: "/",
         name: "home",
@@ -23,4 +30,26 @@ export const routes = [
 export const router = createRouter({
     history: createWebHistory(),
     routes,
+});
+
+router.beforeEach(async (to) => {
+    try {
+        const auth = await useAuth().refresh();
+        if (to.name === "login" || to.name === "signup")
+            return auth.authenticated ? "/tickets" : true;
+        if (!auth.authenticated) return "/login";
+        if (
+            to.name === "admin" &&
+            !auth.permissions?.some((permission) =>
+                ["accounts.manage", "sites.manage", "accounts.impersonate"].includes(permission),
+            )
+        )
+            return "/tickets";
+        if (to.name === "calendar" && !auth.permissions?.includes("reports.view")) {
+            return "/tickets";
+        }
+    } catch {
+        if (to.name !== "login" && to.name !== "signup") return "/login";
+    }
+    return true;
 });

@@ -1,6 +1,9 @@
 import type { AxeMatchers } from "vitest-axe/matchers";
 
 declare module "vitest" {
-    interface Assertion<T = any> extends AxeMatchers {}
+    // Vitest augments these interfaces by declaration merging.
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+    interface Assertion extends AxeMatchers {}
+    // eslint-disable-next-line @typescript-eslint/no-empty-object-type
     interface AsymmetricMatchersContaining extends AxeMatchers {}
 }

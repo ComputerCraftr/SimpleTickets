@@ -16,6 +16,7 @@ vi.mock("../services/api", async (importOriginal) => {
         ...actual,
         fetchMeta: vi.fn(),
         fetchCalendarStats: vi.fn(),
+        fetchReports: vi.fn(),
         searchTickets: vi.fn(),
     };
 });
@@ -29,7 +30,8 @@ const sampleMeta: MetaResponse = {
     threadTypes: [],
     agents: [],
     customers: [],
-    companies: [],
+    companies: [{ id: 2, name: "North", email: null, industry: null, website: null }],
+    siteLocations: [{ id: 4, companyId: 2, name: "Branch" }],
 };
 
 const sampleCalendar: CalendarStatsResponse = {
@@ -69,6 +71,13 @@ const sampleDayTickets: PaginatedTicketsResponse = {
             createdAt: "2026-09-10T11:00:00Z",
             updatedAt: "2026-09-10T12:00:00Z",
             customerId: 1,
+            requesterId: 1,
+            siteLocationId: 4,
+            siteLocationName: "Branch",
+            siteLocationCode: "BR",
+            siteAddressSummary: null,
+            companyId: 2,
+            companyName: "North",
             customerName: "Jordan Lee",
             customerEmail: "jordan@example.org",
             assignedToId: null,
@@ -103,6 +112,13 @@ describe("CalendarStatsView.vue", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         document.documentElement.classList.remove("dark");
+        vi.mocked(api.fetchReports).mockResolvedValue({
+            bySiteLocation: [],
+            byAgent: [],
+            byCompany: [],
+            byPriority: [],
+            byStatus: [{ label: "Active", count: 2 }],
+        });
         vi.mocked(api.fetchMeta).mockResolvedValue(sampleMeta);
         vi.mocked(api.fetchCalendarStats).mockResolvedValue(sampleCalendar);
         vi.mocked(api.searchTickets).mockResolvedValue(sampleDayTickets);
@@ -120,10 +136,29 @@ describe("CalendarStatsView.vue", () => {
         expect(wrapper.text()).toContain("2026-09-10 (3)");
         expect(await axe(wrapper.element)).toHaveNoViolations();
 
+        expect(wrapper.findAll("caption").map((c) => c.text())).toEqual([
+            "By Site Location",
+            "By Company",
+            "By Agent",
+            "By Status",
+            "By Priority",
+        ]);
+        await wrapper.get("#statsCompany").setValue("2");
+        await wrapper.get("#statsSite").setValue("4");
+        await wrapper.get("form").trigger("submit");
+        await flushPromises();
+        await wrapper.get("#statsSite").setValue("");
+        const csv = wrapper.get("a[download]").attributes("href");
+        expect(csv).toContain("/api/stats/reports/csv?");
+        expect(csv).toContain("companyId=2");
+        expect(csv).toContain("siteLocationId=4");
         const dayBtn = wrapper.find('button[data-date="2026-09-10"]');
         await dayBtn.trigger("click");
         await flushPromises();
 
+        expect(api.searchTickets).toHaveBeenCalledWith(
+            expect.objectContaining({ companyId: "2", siteLocationId: "4" }),
+        );
         expect(wrapper.text()).toContain("Tickets on 2026-09-10");
         expect(wrapper.text()).toContain("#404");
         expect(wrapper.text()).toContain("VPN disconnect");

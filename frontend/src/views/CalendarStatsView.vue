@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
-import { ApiError, fetchCalendarStats, fetchMeta, searchTickets } from "../services/api";
+import {
+    ApiError,
+    fetchCalendarStats,
+    fetchReports,
+    statsUrl,
+    type Reports,
+    fetchMeta,
+    searchTickets,
+} from "../services/api";
 import type {
     CalendarDayStat,
     CalendarStatsResponse,
@@ -24,6 +32,8 @@ const currentYear = new Date().getFullYear();
 const filters = reactive({
     start: `${currentYear}-01-01`,
     end: `${currentYear}-12-31`,
+    companyId: "",
+    siteLocationId: "",
     inboxId: "",
     priorityId: "",
 });
@@ -40,6 +50,13 @@ const meta = ref<MetaResponse>({
     companies: [],
 });
 
+const applied = ref({ ...filters });
+const reports = ref<Reports | null>(null);
+const sites = computed(() =>
+    (meta.value.siteLocations ?? []).filter(
+        (site) => !filters.companyId || String(site.companyId) === filters.companyId,
+    ),
+);
 const stats = ref<CalendarStatsResponse | null>(null);
 const selectedDate = ref<string | null>(null);
 const selectedDayTickets = ref<TicketSummary[]>([]);
@@ -71,13 +88,17 @@ const loadCalendarStats = async () => {
     isLoadingStats.value = true;
     selectedDate.value = null;
     selectedDayTickets.value = [];
+    const requested = { ...filters };
+    stats.value = null;
+    reports.value = null;
     try {
-        stats.value = await fetchCalendarStats({
-            start: filters.start,
-            end: filters.end,
-            inboxId: filters.inboxId || undefined,
-            priorityId: filters.priorityId || undefined,
-        });
+        const [calendar, breakdown] = await Promise.all([
+            fetchCalendarStats(requested),
+            fetchReports(requested),
+        ]);
+        applied.value = requested;
+        stats.value = calendar;
+        reports.value = breakdown;
     } catch (err) {
         handleError(err);
     } finally {
@@ -92,8 +113,10 @@ const handleSelectDate = async (isoDate: string) => {
     try {
         const res = await searchTickets({
             date: isoDate,
-            inboxId: filters.inboxId || undefined,
-            priorityId: filters.priorityId || undefined,
+            siteLocationId: applied.value.siteLocationId || undefined,
+            companyId: applied.value.companyId || undefined,
+            inboxId: applied.value.inboxId || undefined,
+            priorityId: applied.value.priorityId || undefined,
             page: 1,
             perPage: 50,
         });
@@ -116,6 +139,52 @@ const formatMinutes = (mins: number | null): string => {
     const m = mins % 60;
     return m === 0 ? `${h}h` : `${h}h ${m}m`;
 };
+
+const tables = computed(() => {
+    const r = reports.value;
+    if (!r) return [];
+    const totals = ["Total", "Open", "Resolved"];
+    return [
+        {
+            title: "By Site Location",
+            headers: ["Site", ...totals, "Response", "Resolution"],
+            rows: r.bySiteLocation.map((x) => [
+                x.siteName,
+                x.totalTickets,
+                x.openTickets,
+                x.resolvedTickets,
+                formatMinutes(x.avgResponseTimeMins),
+                formatMinutes(x.avgResolutionTimeMins),
+            ]),
+        },
+        {
+            title: "By Company",
+            headers: ["Company", ...totals],
+            rows: r.byCompany.map((x) => [
+                x.companyName,
+                x.totalTickets,
+                x.openTickets,
+                x.resolvedTickets,
+            ]),
+        },
+        {
+            title: "By Agent",
+            headers: ["Agent", "Assigned", "Open", "Resolved", "Resolution"],
+            rows: r.byAgent.map((x) => [
+                x.agentName,
+                x.totalAssigned,
+                x.openTickets,
+                x.resolvedTickets,
+                formatMinutes(x.avgResolutionTimeMins),
+            ]),
+        },
+        ...(["Status", "Priority"] as const).map((label) => ({
+            title: "By " + label,
+            headers: [label, "Tickets"],
+            rows: r[`by${label}`].map((x) => [x.label, x.count]),
+        })),
+    ];
+});
 
 onMounted(async () => {
     try {
@@ -176,7 +245,40 @@ onMounted(async () => {
                         </option>
                     </select>
                 </div>
-                <PrimaryButton type="submit">Update Calendar</PrimaryButton>
+                <div>
+                    <InputLabel for-id="statsCompany" value="Company" />
+                    <select
+                        id="statsCompany"
+                        v-model="filters.companyId"
+                        @change="filters.siteLocationId = ''"
+                        class="w-full rounded-md border p-2 dark:bg-slate-900"
+                    >
+                        <option value="">All companies</option>
+                        <option
+                            v-for="company in meta.companies"
+                            :key="company.id"
+                            :value="String(company.id)"
+                        >
+                            {{ company.name }}
+                        </option>
+                    </select>
+                </div>
+                <div>
+                    <InputLabel for-id="statsSite" value="Site location" />
+                    <select
+                        id="statsSite"
+                        v-model="filters.siteLocationId"
+                        class="w-full rounded-md border p-2 dark:bg-slate-900"
+                    >
+                        <option value="">All sites</option>
+                        <option v-for="site in sites" :key="site.id" :value="String(site.id)">
+                            {{ site.name }}
+                        </option>
+                    </select>
+                </div>
+                <PrimaryButton type="submit" :disabled="isLoadingStats"
+                    >Update Calendar</PrimaryButton
+                >
             </form>
         </BaseCard>
 
@@ -333,6 +435,49 @@ onMounted(async () => {
                     </button>
                 </li>
             </ul>
+        </BaseCard>
+        <BaseCard v-if="reports">
+            <div class="flex flex-wrap justify-between items-center gap-3">
+                <h2 class="text-xl font-bold">Ticket reports</h2>
+                <a :href="statsUrl('reports/csv', applied)" class="font-semibold underline" download
+                    >Export CSV</a
+                >
+            </div>
+            <div v-for="table in tables" :key="table.title" class="mt-5 overflow-x-auto">
+                <table class="w-full text-sm text-left">
+                    <caption class="font-semibold text-left py-2">
+                        {{
+                            table.title
+                        }}
+                    </caption>
+                    <thead class="bg-slate-100 dark:bg-slate-800">
+                        <tr>
+                            <th
+                                v-for="header in table.headers"
+                                :key="header"
+                                scope="col"
+                                class="p-2"
+                            >
+                                {{ header }}
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr
+                            v-for="(row, index) in table.rows"
+                            :key="index"
+                            class="border-b border-slate-200 dark:border-slate-700"
+                        >
+                            <td v-for="(cell, col) in row" :key="col" class="p-2">{{ cell }}</td>
+                        </tr>
+                        <tr v-if="!table.rows.length">
+                            <td :colspan="table.headers.length" class="p-2">
+                                No matching tickets.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </BaseCard>
     </section>
 </template>

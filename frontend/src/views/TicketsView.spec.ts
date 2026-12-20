@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { axe } from "vitest-axe";
+import { useAuth } from "../composables/useAuth";
 import TicketsView from "./TicketsView.vue";
 import * as api from "../services/api";
 import type { MetaResponse, PaginatedTicketsResponse, TicketDetail } from "../types/tickets";
@@ -54,6 +55,7 @@ const sampleMeta: MetaResponse = {
     agents: [],
     customers: [],
     companies: [],
+    siteLocations: [{ id: 4, name: "Branch", companyId: 2, companyName: "North" }],
 };
 
 const sampleList: PaginatedTicketsResponse = {
@@ -67,6 +69,13 @@ const sampleList: PaginatedTicketsResponse = {
             createdAt: "2026-09-02T09:00:00Z",
             updatedAt: "2026-09-02T09:30:00Z",
             customerId: 1,
+            requesterId: 1,
+            siteLocationId: 4,
+            siteLocationName: "Branch",
+            siteLocationCode: "BR",
+            siteAddressSummary: null,
+            companyId: 2,
+            companyName: "North",
             customerName: "Alex Customer",
             customerEmail: "alex@example.org",
             assignedToId: null,
@@ -87,6 +96,13 @@ const sampleList: PaginatedTicketsResponse = {
             createdAt: "2026-09-01T08:00:00Z",
             updatedAt: "2026-09-01T10:00:00Z",
             customerId: 1,
+            requesterId: 1,
+            siteLocationId: 4,
+            siteLocationName: "Branch",
+            siteLocationCode: "BR",
+            siteAddressSummary: null,
+            companyId: 2,
+            companyName: "North",
             customerName: "Alex Customer",
             customerEmail: "alex@example.org",
             assignedToId: 1,
@@ -184,8 +200,32 @@ const makeRouter = async () => {
 describe("TicketsView.vue", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        useAuth().session.value = {
+            authenticated: true,
+            permissions: ["tickets.manage", "tickets.create"],
+        };
         document.documentElement.classList.remove("dark");
         vi.mocked(api.fetchMeta).mockResolvedValue(sampleMeta);
+    });
+
+    it("offers sites to customers without requester controls", async () => {
+        useAuth().session.value = {
+            authenticated: true,
+            permissions: ["tickets.create", "tickets.view_own"],
+        };
+        const wrapper = mount(TicketsView, {
+            attachTo: document.body,
+            global: { plugins: [await makeRouter()] },
+        });
+        await flushPromises();
+        await wrapper
+            .findAll("button")
+            .find((b) => b.text() === "New Ticket")!
+            .trigger("click");
+        expect(wrapper.get("#createSite").text()).toContain("Branch");
+        expect(wrapper.find("#createCustomerFirst").exists()).toBe(false);
+        expect(await axe(wrapper.element)).toHaveNoViolations();
+        wrapper.unmount();
     });
 
     it("passes WCAG axe audit on the search form in Light and Dark mode", async () => {
@@ -225,6 +265,7 @@ describe("TicketsView.vue", () => {
 
         expect(wrapper.text()).toContain("2 tickets found");
         expect(wrapper.text()).toContain("#102");
+        expect(wrapper.text()).toContain("North · Branch");
         expect(wrapper.text()).toContain("#101");
         expect(await axe(wrapper.element)).toHaveNoViolations();
 

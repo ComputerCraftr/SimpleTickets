@@ -22,3 +22,66 @@
 :root.dark {
     color-scheme: dark;
 }
+
+@layer components {
+    .auth-card,
+    .admin-console form,
+    .admin-console li {
+        @apply rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900;
+    }
+    .auth-card {
+        @apply my-6 sm:my-12 sm:p-8;
+    }
+    .auth-card h1,
+    .admin-console h1 {
+        @apply text-2xl font-bold tracking-tight;
+    }
+    .auth-card form {
+        @apply my-6;
+    }
+    .auth-card a {
+        @apply font-medium text-brand-700 dark:text-brand-200;
+    }
+    :is(.admin-console, .auth-card) label {
+        @apply block min-w-0 text-sm font-semibold;
+    }
+    :is(.admin-console, .auth-card) :is(input:not([type="checkbox"]), select) {
+        @apply mt-1.5 block min-h-10 w-full rounded-md border border-slate-400 bg-white px-3 py-2 text-base font-normal dark:bg-slate-950;
+    }
+    :is(.admin-console, .auth-card) [role="alert"] {
+        @apply my-3 rounded-md bg-red-50 p-3 text-red-900 dark:bg-red-950 dark:text-red-100;
+    }
+    :is(.admin-console, .auth-card) button {
+        @apply cursor-pointer rounded-md bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800 disabled:opacity-60;
+    }
+    :is(.admin-console, .auth-card) :focus-visible {
+        @apply outline-2 outline-offset-2 outline-brand-500 dark:outline-brand-200;
+    }
+    .admin-console [role="tab"] {
+        @apply rounded-none border-b-2 border-transparent bg-transparent text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800;
+    }
+    .admin-console [role="tab"][aria-selected="true"] {
+        @apply border-brand-600 text-brand-700 dark:border-brand-200 dark:text-brand-200;
+    }
+    .admin-console form,
+    .admin-console fieldset {
+        @apply grid min-w-0 items-end gap-4 sm:grid-cols-2 lg:grid-cols-3;
+    }
+    .admin-console form,
+    .admin-console li {
+        @apply my-4 p-5;
+    }
+    .admin-console li form {
+        @apply mt-0 border-0 p-0 shadow-none;
+    }
+    .admin-console :is(h2, fieldset, legend) {
+        @apply col-span-full;
+    }
+    .admin-console legend,
+    .admin-console h3 {
+        @apply mb-3 text-lg font-semibold;
+    }
+    .admin-console input[type="checkbox"] {
+        @apply mr-1 size-4 align-middle accent-brand-700;
+    }
+}

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { axe } from "vitest-axe";
+import { useAuth } from "./composables/useAuth";
 import App from "./App.vue";
 
 describe("App.vue", () => {
@@ -13,6 +14,7 @@ describe("App.vue", () => {
         document.documentElement.style.colorScheme = "";
         document.head.querySelectorAll('meta[name="darkreader-lock"]').forEach((el) => el.remove());
         localStorage.clear();
+        useAuth().session.value = { authenticated: false };
     });
 
     it("renders accessible navigation landmarks, Dark Reader lock, theme toggle, and passes WCAG axe audit", async () => {
@@ -21,6 +23,8 @@ describe("App.vue", () => {
             routes: [
                 { path: "/", component: { template: "<h1>Home</h1>" } },
                 { path: "/tickets", component: { template: "<h1>Tickets</h1>" } },
+                { path: "/admin", component: { template: "<div />" } },
+                { path: "/login", component: { template: "<div />" } },
                 { path: "/calendar", component: { template: "<h1>Calendar</h1>" } },
             ],
         });
@@ -50,6 +54,22 @@ describe("App.vue", () => {
         expect(toggleBtn.attributes("aria-label")).toBe("Switch to light mode");
         expect(await axe(wrapper.element)).toHaveNoViolations();
 
+        const { session } = useAuth();
+        session.value = { authenticated: true, permissions: ["accounts.manage", "reports.view"] };
+        await flushPromises();
+        expect(wrapper.find('a[href="/admin"]').exists()).toBe(true);
+        expect(wrapper.find('a[href="/calendar"]').exists()).toBe(true);
+        session.value = {
+            authenticated: true,
+            impersonating: true,
+            user: { name: "Morgan" },
+            permissions: ["tickets.view_own"],
+        };
+        await flushPromises();
+        expect(wrapper.get('[role="status"]').text()).toContain("Morgan");
+        expect(wrapper.get('[role="status"] button').text()).toContain("Stop impersonating");
+        expect(wrapper.find('a[href="/admin"]').exists()).toBe(false);
+        expect(wrapper.find('a[href="/calendar"]').exists()).toBe(false);
         wrapper.unmount();
     });
 

@@ -48,7 +48,7 @@ export class ApiError extends Error {
     }
 }
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     const method = (init?.method || "GET").toUpperCase();
     const needsCsrf = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 
@@ -69,7 +69,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
         return undefined as T;
     }
 
-    let payload: unknown = null;
+    let payload: unknown;
     try {
         payload = await response.json();
     } catch {
@@ -98,6 +98,8 @@ export async function searchTickets(
     params: TicketSearchParams = {},
 ): Promise<PaginatedTicketsResponse> {
     const query = new URLSearchParams();
+    if (params.siteLocationId) query.set("siteLocationId", params.siteLocationId);
+    if (params.companyId) query.set("companyId", params.companyId);
     if (params.ticketId) query.set("ticketId", params.ticketId);
     if (params.subject) query.set("subject", params.subject);
     if (params.body) query.set("body", params.body);
@@ -154,17 +156,74 @@ export async function createTicketThread(
     return res.data;
 }
 
-export async function fetchCalendarStats(params: {
+export interface StatsFilters {
     start: string;
     end: string;
-    inboxId?: string;
-    priorityId?: string;
-}): Promise<CalendarStatsResponse> {
-    const query = new URLSearchParams({
-        start: params.start,
-        end: params.end,
+    inboxId: string;
+    priorityId: string;
+    siteLocationId: string;
+    companyId: string;
+}
+
+interface Counts {
+    openTickets: number;
+    resolvedTickets: number;
+}
+interface Distribution {
+    label: string;
+    count: number;
+}
+export interface Reports {
+    bySiteLocation: (Counts & {
+        siteName: string;
+        totalTickets: number;
+        avgResponseTimeMins: number | null;
+        avgResolutionTimeMins: number | null;
+    })[];
+    byCompany: (Counts & { companyName: string; totalTickets: number })[];
+    byAgent: (Counts & {
+        agentName: string;
+        totalAssigned: number;
+        avgResolutionTimeMins: number | null;
+    })[];
+    byPriority: Distribution[];
+    byStatus: Distribution[];
+}
+
+export function statsUrl(path: "calendar" | "reports" | "reports/csv", filters: StatsFilters) {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(filters)) {
+        if (value) query.set(key, value);
+    }
+    return `/api/stats/${path}?${query}`;
+}
+export function fetchCalendarStats(filters: StatsFilters) {
+    return requestJson<CalendarStatsResponse>(statsUrl("calendar", filters));
+}
+export function fetchReports(filters: StatsFilters) {
+    return requestJson<Reports>(statsUrl("reports", filters));
+}
+
+export async function login(email: string, password: string) {
+    await requestJson("/api/health");
+    return requestJson<import("../composables/useAuth").AuthSession>("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email, password }),
     });
-    if (params.inboxId) query.set("inboxId", params.inboxId);
-    if (params.priorityId) query.set("priorityId", params.priorityId);
-    return requestJson<CalendarStatsResponse>(`/api/stats/calendar?${query.toString()}`);
+}
+
+export async function logout() {
+    await requestJson<void>("/api/auth/logout", { method: "POST" });
+}
+
+export interface SiteLocation {
+    id: number;
+    companyId: number;
+    companyName: string;
+    name: string;
+}
+
+export async function fetchSites(): Promise<SiteLocation[]> {
+    const result = await requestJson<{ items: SiteLocation[] }>("/api/site-locations");
+    return result.items;
 }
