@@ -1,45 +1,43 @@
-{-# LANGUAGE ExplicitForAll        #-}
-{-# LANGUAGE InstanceSigs          #-}
+{-# LANGUAGE InstanceSigs #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
-{-# LANGUAGE NoImplicitPrelude     #-}
-{-# LANGUAGE OverloadedStrings     #-}
-{-# LANGUAGE RankNTypes            #-}
-{-# LANGUAGE TemplateHaskell       #-}
-{-# LANGUAGE TypeFamilies          #-}
-{-# LANGUAGE TypeOperators         #-}
-{-# LANGUAGE ViewPatterns          #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeOperators #-}
+{-# LANGUAGE ViewPatterns #-}
+{-# LANGUAGE NoImplicitPrelude #-}
 
 module Foundation where
 
-import Import.NoFoundation
-import Data.Kind            (Type)
-import Data.Type.Equality   (type (~))
-import Database.Persist.Sql (ConnectionPool, runSqlPool)
-import Text.Hamlet          (hamletFile)
-import Text.Jasmine         (minifym)
 import Control.Monad.Logger (LogSource)
+import Data.Kind (Type)
+import Database.Persist.Sql (ConnectionPool, runSqlPool)
+import Import.NoFoundation
+import qualified System.Environment as Env
+import Text.Hamlet (hamletFile)
+import Text.Jasmine (minifym)
 
-import Yesod.Auth.Dummy
-import Yesod.Auth.OpenId    (authOpenId, IdentifierType (Claimed))
-import Yesod.Default.Util   (addStaticContentExternal)
-import Yesod.Core.Types     (Logger)
-import qualified Yesod.Core.Unsafe as Unsafe
 import qualified Data.CaseInsensitive as CI
 import qualified Data.Text.Encoding as TE
+import Yesod.Core.Types (Logger)
+import qualified Yesod.Core.Unsafe as Unsafe
+import Yesod.Default.Util (addStaticContentExternal)
 
 data App = App
-    { appSettings    :: AppSettings
-    , appStatic      :: Static
-    , appConnPool    :: ConnectionPool
+    { appSettings :: AppSettings
+    , appStatic :: Static
+    , appConnPool :: ConnectionPool
     , appHttpManager :: Manager
-    , appLogger      :: Logger
+    , appLogger :: Logger
     }
 
 mkYesodData "App" $(parseRoutesFile "config/routes.yesodroutes")
 
 type Form x = Html -> MForm (HandlerFor App) (FormResult x, Widget)
 
-type DB a = forall (m :: Type -> Type).
+type DB a =
+    forall (m :: Type -> Type).
     (MonadUnliftIO m) => ReaderT SqlBackend m a
 
 instance Yesod App where
@@ -50,11 +48,11 @@ instance Yesod App where
             Just root -> root
 
     makeSessionBackend :: App -> IO (Maybe SessionBackend)
-    makeSessionBackend _ = Just <$> defaultClientSessionBackend
-        120
-        "config/client_session_key.aes"
+    makeSessionBackend _ = do
+        keyFile <- Env.lookupEnv "YESOD_SESSION_KEY_FILE"
+        Just <$> defaultClientSessionBackend 120 (fromMaybe "config/client_session_key.aes" keyFile)
 
-    yesodMiddleware :: ToTypedContent res => Handler res -> Handler res
+    yesodMiddleware :: (ToTypedContent res) => Handler res -> Handler res
     yesodMiddleware = defaultYesodMiddleware . defaultCsrfMiddleware
 
     defaultLayout :: Widget -> Handler Html
@@ -71,11 +69,11 @@ instance Yesod App where
     isAuthorized :: Route App -> Bool -> Handler AuthResult
     isAuthorized _ _ = return Authorized
 
-    addStaticContent
-        :: Text
-        -> Text
-        -> LByteString
-        -> Handler (Maybe (Either Text (Route App, [(Text, Text)])))
+    addStaticContent ::
+        Text ->
+        Text ->
+        LByteString ->
+        Handler (Maybe (Either Text (Route App, [(Text, Text)])))
     addStaticContent ext mime content = do
         master <- getYesod
         let staticDir = appStaticDir $ appSettings master
@@ -92,10 +90,12 @@ instance Yesod App where
 
     shouldLogIO :: App -> LogSource -> LogLevel -> IO Bool
     shouldLogIO app _source level =
-        return $
-        appShouldLogAll (appSettings app)
-            || level == LevelWarn
-            || level == LevelError
+        return
+            $ appShouldLogAll (appSettings app)
+            || level
+            == LevelWarn
+            || level
+            == LevelError
 
     makeLogger :: App -> IO Logger
     makeLogger = return . appLogger
@@ -123,40 +123,9 @@ instance YesodAuth App where
     redirectToReferer :: App -> Bool
     redirectToReferer _ = True
 
-    authenticate :: (MonadHandler m, HandlerSite m ~ App)
-                 => Creds App -> m (AuthenticationResult App)
-    authenticate creds = liftHandler $ do
-        now <- liftIO getCurrentTime
-        runDB $ do
-            x <- getBy $ UniqueUser $ credsIdent creds
-            case x of
-                Just (Entity uid _) -> return $ Authenticated uid
-                Nothing -> do
-                    mRole <- getBy (UniqueRoleCode "customer")
-                    case mRole of
-                        Nothing -> return $ ServerError "Default customer role missing"
-                        Just (Entity rid _) -> Authenticated <$> insert User
-                            { userIdent     = credsIdent creds
-                            , userEmail     = credsIdent creds
-                            , userFirstName = credsIdent creds
-                            , userLastName  = ""
-                            , userJobTitle  = Nothing
-                            , userPhone     = Nothing
-                            , userMobile    = Nothing
-                            , userAvatarUrl = Nothing
-                            , userPassword  = Nothing
-                            , userRoleId    = rid
-                            , userCompanyId = Nothing
-                            , userAddressId = Nothing
-                            , userIsActive  = True
-                            , userCreatedAt = now
-                            , userUpdatedAt = now
-                            }
+    authenticate _ = return $ ServerError "Use the password login API"
 
-    authPlugins :: App -> [AuthPlugin App]
-    authPlugins app = [authOpenId Claimed []] ++ extraAuthPlugins
-      where
-        extraAuthPlugins = [authDummy | appAuthDummyLogin $ appSettings app]
+    authPlugins _ = []
 
 instance YesodAuthPersist App
 

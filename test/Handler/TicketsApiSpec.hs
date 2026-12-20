@@ -1,5 +1,6 @@
-{-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE NoImplicitPrelude #-}
+
 module Handler.TicketsApiSpec (spec) where
 
 import Data.Aeson (encode, object, (.=))
@@ -9,20 +10,30 @@ import TestImport
 spec :: Spec
 spec = withApp $ do
     describe "Tickets REST API" $ do
-        it "creates, searches via PostgreSQL FTS, updates, replies to, and deletes a ticket" $ do
-            -- Prime CSRF cookie
-            get ApiHealthR
-            statusIs 200
+        it "requires authentication before listing tickets" $ do
+            get ApiTicketsR
+            statusIs 401
 
-            -- 1. Create a ticket
-            let createBody = object
-                    [ "subject"           .= ("Chromebook password reset" :: Text)
-                    , "body"              .= ("Student cannot log into classroom Chromebook" :: Text)
-                    , "customerFirstName" .= ("Alex" :: Text)
-                    , "customerLastName"  .= ("Customer" :: Text)
-                    , "customerEmail"     .= ("alex@example.org" :: Text)
-                    , "tags"              .= (["hardware", "login"] :: [Text])
-                    ]
+        it "creates, searches via PostgreSQL FTS, updates, replies to, and deletes a ticket" $ do
+            (adminEmail, adminPass) <- liftIO adminCredentials
+            loginViaApi adminEmail adminPass
+
+            mHQ <- runDB $ getBy (UniqueSiteLocationCode "HQ")
+            hqRaw <- case mHQ of
+                Just (Entity k _) -> return (fromSqlKey k :: Int64)
+                Nothing -> error "Missing seeded HQ site location"
+
+            -- 1. Create a ticket referencing the normalized HQ site location
+            let createBody =
+                    object
+                        [ "subject" .= ("Chromebook password reset" :: Text)
+                        , "body" .= ("Student cannot log into classroom Chromebook" :: Text)
+                        , "customerFirstName" .= ("Alex" :: Text)
+                        , "customerLastName" .= ("Customer" :: Text)
+                        , "customerEmail" .= ("alex@example.org" :: Text)
+                        , "siteLocationId" .= hqRaw
+                        , "tags" .= (["hardware", "login"] :: [Text])
+                        ]
 
             request $ do
                 setMethod "POST"
@@ -35,12 +46,14 @@ spec = withApp $ do
             bodyContains "Chromebook password reset"
             bodyContains "Alex Customer"
             bodyContains "hardware"
+            bodyContains "\"siteLocationCode\":\"HQ\""
+            bodyContains "\"siteLocationName\":\"Headquarters\""
 
             -- Grab created TicketId from DB
             tickets <- runDB $ selectList ([] :: [Filter Ticket]) [Asc TicketId]
             Entity tid _ <- case tickets of
                 [ent] -> return ent
-                _     -> error "Expected exactly 1 ticket in test DB"
+                _ -> error "Expected exactly 1 ticket in test DB"
 
             -- 2. Full-text search by subject
             request $ do
@@ -58,11 +71,20 @@ spec = withApp $ do
             statusIs 200
             bodyContains "Chromebook password reset"
 
-            -- 4. Post a Note reply thread
-            let replyBody = object
-                    [ "body"           .= ("Reset completed in admin console" :: Text)
-                    , "threadTypeName" .= ("Note" :: Text)
-                    ]
+            -- 4. Search by normalized site location filter
+            request $ do
+                setMethod "GET"
+                setUrl ApiTicketsR
+                addGetParam "siteLocationId" (tshow hqRaw)
+            statusIs 200
+            bodyContains "Chromebook password reset"
+
+            -- 5. Post a Note reply thread
+            let replyBody =
+                    object
+                        [ "body" .= ("Reset completed in admin console" :: Text)
+                        , "threadTypeName" .= ("Note" :: Text)
+                        ]
             request $ do
                 setMethod "POST"
                 setUrl $ ApiTicketThreadsR tid
@@ -72,13 +94,13 @@ spec = withApp $ do
             statusIs 201
             bodyContains "Reset completed in admin console"
 
-            -- 5. Update status to Resolved (generates EventInfo thread)
+            -- 6. Update status to Resolved (generates EventInfo thread)
             mResolved <- runDB $ getBy (UniqueTicketStatusCode "resolved")
             resolvedId <- case mResolved of
                 Just (Entity k _) -> return (fromSqlKey k)
-                Nothing           -> error "Missing seeded resolved status"
+                Nothing -> error "Missing seeded resolved status"
 
-            let patchBody = object [ "statusId" .= resolvedId ]
+            let patchBody = object ["statusId" .= resolvedId]
             request $ do
                 setMethod "PATCH"
                 setUrl $ ApiTicketR tid
@@ -89,13 +111,13 @@ spec = withApp $ do
             bodyContains "Resolved"
             bodyContains "Status changed to Resolved"
 
-            -- 6. Verify detail endpoint includes tags and threads
+            -- 7. Verify detail endpoint includes tags and threads
             get $ ApiTicketR tid
             statusIs 200
             bodyContains "Reset completed in admin console"
             bodyContains "EventInfo"
 
-            -- 7. Delete ticket
+            -- 8. Delete ticket
             request $ do
                 setMethod "DELETE"
                 setUrl $ ApiTicketR tid
@@ -106,10 +128,10 @@ spec = withApp $ do
             statusIs 404
 
         it "rejects ticket creation with an empty subject" $ do
-            get ApiHealthR
-            statusIs 200
+            (adminEmail, adminPass) <- liftIO adminCredentials
+            loginViaApi adminEmail adminPass
 
-            let badBody = object [ "subject" .= ("   " :: Text) ]
+            let badBody = object ["subject" .= ("   " :: Text)]
             request $ do
                 setMethod "POST"
                 setUrl ApiTicketsR
@@ -117,3 +139,48 @@ spec = withApp $ do
                 addRequestHeader ("Content-Type", "application/json")
                 setRequestBody $ encode badBody
             statusIs 400
+
+        it "hydrates normalized requester and site address fields on ticket DTOs" $ do
+            (adminEmail, adminPass) <- liftIO adminCredentials
+            loginViaApi adminEmail adminPass
+
+            mHQ <- runDB $ getBy (UniqueSiteLocationCode "HQ")
+            hqRaw <- case mHQ of
+                Just (Entity k _) -> return (fromSqlKey k :: Int64)
+                Nothing -> error "Missing seeded HQ site location"
+
+            mComp <- runDB $ getBy (UniqueCompanyName "SimpleTickets HQ")
+            compRaw <- case mComp of
+                Just (Entity k _) -> return (fromSqlKey k :: Int64)
+                Nothing -> error "Missing seeded SimpleTickets HQ company"
+
+            adaUid <-
+                createUserWithRole
+                    "ada.hydration@example.org"
+                    "Ada"
+                    "Hydration"
+                    "customer"
+                    (Just compRaw)
+                    []
+
+            request $ do
+                setMethod "POST"
+                setUrl ApiTicketsR
+                addTokenFromCookie
+                addRequestHeader ("Content-Type", "application/json")
+                setRequestBody
+                    $ encode
+                    $ object
+                        [ "subject" .= ("Normalized hydration check" :: Text)
+                        , "requesterId" .= (fromSqlKey adaUid :: Int64)
+                        , "siteLocationId" .= hqRaw
+                        ]
+            statusIs 201
+            bodyContains ("\"requesterId\":" ++ show (fromSqlKey adaUid :: Int64))
+            bodyContains "\"customerName\":\"Ada Hydration\""
+            bodyContains "\"customerEmail\":\"ada.hydration@example.org\""
+            bodyContains ("\"companyId\":" ++ show compRaw)
+            bodyContains "\"companyName\":\"SimpleTickets HQ\""
+            bodyContains "\"siteLocationCode\":\"HQ\""
+            bodyContains "\"siteLocationName\":\"Headquarters\""
+            bodyContains "\"siteAddressSummary\":\"100 Main Plaza, Suite 400, Denver, CO, 80202, US\""

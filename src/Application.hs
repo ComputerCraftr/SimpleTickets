@@ -1,52 +1,72 @@
 {-# LANGUAGE MultiParamTypeClasses #-}
-{-# LANGUAGE NoImplicitPrelude     #-}
-{-# LANGUAGE OverloadedStrings     #-}
-{-# LANGUAGE RecordWildCards       #-}
-{-# LANGUAGE TemplateHaskell       #-}
-{-# LANGUAGE TypeFamilies          #-}
-{-# LANGUAGE ViewPatterns          #-}
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE RecordWildCards #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE ViewPatterns #-}
+{-# LANGUAGE NoImplicitPrelude #-}
 {-# OPTIONS_GHC -fno-warn-orphans #-}
-module Application
-    ( getApplicationDev
-    , appMain
-    , develMain
-    , makeFoundation
-    , makeLogWare
+
+module Application (
+    getApplicationDev,
+    appMain,
+    develMain,
+    makeFoundation,
+    makeLogWare,
+
     -- * for DevelMain
-    , getApplicationRepl
-    , shutdownApp
+    getApplicationRepl,
+    shutdownApp,
+
     -- * for GHCI
-    , handler
-    , db
-    ) where
+    handler,
+    db,
+) where
 
-import Control.Monad.Logger                 (liftLoc, runLoggingT)
-import Database.Indexes                     (ensureIndexes)
-import Database.Persist.Postgresql          (createPostgresqlPool, pgConnStr,
-                                             pgPoolSize, runSqlPool)
-import Database.Seed                        (seedDefaultData)
+import Control.Monad.Logger (liftLoc, runLoggingT)
+import Database.Indexes (ensureIndexes)
+import Database.Persist.Postgresql (
+    createPostgresqlPool,
+    pgConnStr,
+    pgPoolSize,
+    runSqlPool,
+ )
+import Database.Seed (seedDefaultData)
 import Import
-import Language.Haskell.TH.Syntax           (qLocation)
-import Network.HTTP.Client.TLS              (getGlobalManager)
-import Network.Wai                          (Middleware)
-import Network.Wai.Handler.Warp             (Settings, defaultSettings,
-                                             defaultShouldDisplayException,
-                                             getPort, runSettings, setHost,
-                                             setOnException, setPort)
-import Network.Wai.Middleware.RequestLogger (Destination (Logger),
-                                             IPAddrSource (..),
-                                             OutputFormat (..), destination,
-                                             mkRequestLogger, outputFormat)
-import System.Log.FastLogger                (defaultBufSize, newStdoutLoggerSet,
-                                             toLogStr)
+import Language.Haskell.TH.Syntax (qLocation)
+import Network.HTTP.Client.TLS (getGlobalManager)
+import Network.Wai (Middleware)
+import Network.Wai.Handler.Warp (
+    Settings,
+    defaultSettings,
+    defaultShouldDisplayException,
+    getPort,
+    runSettings,
+    setHost,
+    setOnException,
+    setPort,
+ )
+import Network.Wai.Middleware.RequestLogger (
+    Destination (Logger),
+    IPAddrSource (..),
+    OutputFormat (..),
+    destination,
+    mkRequestLogger,
+    outputFormat,
+ )
+import System.Log.FastLogger (
+    defaultBufSize,
+    newStdoutLoggerSet,
+    toLogStr,
+ )
 
+import Handler.Api.Admin
+import Handler.Api.Auth
+import Handler.Api.Meta
+import Handler.Api.Stats
+import Handler.Api.Tickets
 import Handler.Common
 import Handler.Home
-import Handler.Api.Auth
-import Handler.Api.Admin
-import Handler.Api.Meta
-import Handler.Api.Tickets
-import Handler.Api.Stats
 
 mkYesodDispatch "App" resourcesApp
 
@@ -56,15 +76,17 @@ makeFoundation appSettings = do
     appLogger <- newStdoutLoggerSet defaultBufSize >>= makeYesodLogger
     appStatic <-
         (if appMutableStatic appSettings then staticDevel else static)
-        (appStaticDir appSettings)
+            (appStaticDir appSettings)
 
-    let mkFoundation appConnPool = App {..}
+    let mkFoundation appConnPool = App{..}
         tempFoundation = mkFoundation $ error "connPool forced in tempFoundation"
         logFunc = messageLoggerSource tempFoundation appLogger
 
-    pool <- flip runLoggingT logFunc $ createPostgresqlPool
-        (pgConnStr  $ appDatabaseConf appSettings)
-        (pgPoolSize $ appDatabaseConf appSettings)
+    pool <-
+        flip runLoggingT logFunc
+            $ createPostgresqlPool
+                (pgConnStr $ appDatabaseConf appSettings)
+                (pgPoolSize $ appDatabaseConf appSettings)
 
     runLoggingT
         (runSqlPool (runMigration migrateAll >> ensureIndexes >> seedDefaultData) pool)
@@ -80,30 +102,36 @@ makeApplication foundation = do
 
 makeLogWare :: App -> IO Middleware
 makeLogWare foundation =
-    mkRequestLogger def
-        { outputFormat =
-            if appDetailedRequestLogging $ appSettings foundation
-                then Detailed True
-                else Apache
-                        (if appIpFromHeader $ appSettings foundation
-                            then FromFallback
-                            else FromSocket)
-        , destination = Logger $ loggerSet $ appLogger foundation
-        }
+    mkRequestLogger
+        def
+            { outputFormat =
+                if appDetailedRequestLogging $ appSettings foundation
+                    then Detailed True
+                    else
+                        Apache
+                            ( if appIpFromHeader $ appSettings foundation
+                                then FromFallback
+                                else FromSocket
+                            )
+            , destination = Logger $ loggerSet $ appLogger foundation
+            }
 
 warpSettings :: App -> Settings
 warpSettings foundation =
-      setPort (appPort $ appSettings foundation)
-    $ setHost (appHost $ appSettings foundation)
-    $ setOnException (\_req e ->
-        when (defaultShouldDisplayException e) $ messageLoggerSource
-            foundation
-            (appLogger foundation)
-            $(qLocation >>= liftLoc)
-            "yesod"
-            LevelError
-            (toLogStr $ "Exception from Warp: " ++ show e))
-      defaultSettings
+    setPort (appPort $ appSettings foundation)
+        $ setHost (appHost $ appSettings foundation)
+        $ setOnException
+            ( \_req e ->
+                when (defaultShouldDisplayException e)
+                    $ messageLoggerSource
+                        foundation
+                        (appLogger foundation)
+                        $(qLocation >>= liftLoc)
+                        "yesod"
+                        LevelError
+                        (toLogStr $ "Exception from Warp: " ++ show e)
+            )
+            defaultSettings
 
 getApplicationDev :: IO (Settings, Application)
 getApplicationDev = do
@@ -121,9 +149,10 @@ develMain = develMainHelper getApplicationDev
 
 appMain :: IO ()
 appMain = do
-    settings <- loadYamlSettingsArgs
-        [configSettingsYmlValue]
-        useEnv
+    settings <-
+        loadYamlSettingsArgs
+            [configSettingsYmlValue]
+            useEnv
     foundation <- makeFoundation settings
     app <- makeApplication foundation
     runSettings (warpSettings foundation) app

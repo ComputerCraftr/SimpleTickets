@@ -1,15 +1,17 @@
-{-# LANGUAGE NoImplicitPrelude #-}
 {-# LANGUAGE OverloadedStrings #-}
-module Database.Indexes
-    ( ensureIndexes
-    ) where
+{-# LANGUAGE NoImplicitPrelude #-}
+
+module Database.Indexes (
+    ensureIndexes,
+) where
 
 import ClassyPrelude.Yesod
 import Database.Persist.Sql (rawExecute)
 
--- | Idempotently create PostgreSQL full-text search, RBAC, and statistics indexes.
--- Mirrors sql/postgres_indexes.sql so Docker and test setups apply them automatically.
-ensureIndexes :: MonadIO m => ReaderT SqlBackend m ()
+{- | Idempotently create PostgreSQL full-text search, RBAC, and statistics indexes.
+Mirrors sql/postgres_indexes.sql so Docker and test setups apply them automatically.
+-}
+ensureIndexes :: (MonadIO m) => ReaderT SqlBackend m ()
 ensureIndexes = mapM_ (`rawExecute` []) indexStatements
 
 indexStatements :: [Text]

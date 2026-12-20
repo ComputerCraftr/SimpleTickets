@@ -1,4 +1,5 @@
 {-# LANGUAGE PackageImports #-}
+
 import "simple-tickets" Application (develMain)
 import Prelude (IO)
 
