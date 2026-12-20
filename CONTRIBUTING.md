@@ -56,7 +56,7 @@ BREAKING CHANGE: Package renamed from my-yesod-project to simple-tickets.
 
 ## Run the required checks
 
-Use Node.js 24, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.11.0, Hadolint 2.16.1, yamllint 1.38.0 and Ruff 0.15.22. The frontend lockfile supplies ESLint, Prettier, markdownlint and EditorConfig Checker.
+Use Node.js 24, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.11.0, Hadolint 2.16.1, yamllint 1.38.0, EditorConfig Checker 4.1.0 and Ruff 0.15.22. The frontend lockfile supplies ESLint, Prettier, markdownlint and the local EditorConfig Checker wrapper. Set `EDITORCONFIG_CHECKER` to use an installed binary.
 
 Run from the checkout root. The integration test starts an isolated PostgreSQL 19 container, uses generated credentials and removes that container and its temporary volume on exit. Never run the test fixtures against an application database. They clear data between examples.
 

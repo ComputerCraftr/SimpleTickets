@@ -23,6 +23,10 @@ tar -xJf shellcheck.tar.xz --strip-components=1 -C bin shellcheck-v0.11.0/shellc
 
 download hadolint/hadolint/releases/download/v2.16.1/hadolint-linux-x86_64 bin/hadolint \
     a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+download editorconfig-checker/editorconfig-checker/releases/download/v4.1.0/editorconfig-checker-linux-amd64.tar.gz editorconfig.tar.gz \
+    2f83e123eaa339172d06548ed726a969d774965b4ddc76cad314959080c2337e
+tar -xzf editorconfig.tar.gz -C bin editorconfig-checker
+echo "EDITORCONFIG_CHECKER=$PWD/bin/editorconfig-checker" >> "$GITHUB_ENV"
 chmod +x bin/*
 echo "$PWD/bin" >> "$GITHUB_PATH"
 pipx install yamllint==1.38.0
