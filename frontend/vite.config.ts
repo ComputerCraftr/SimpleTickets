@@ -9,6 +9,7 @@ export default defineConfig(({ command }) => ({
         outDir: "../static/dist",
         emptyOutDir: true,
         manifest: true,
+        reportCompressedSize: false,
     },
     server: {
         port: 5173,

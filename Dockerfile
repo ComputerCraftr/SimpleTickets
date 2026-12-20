@@ -10,7 +10,7 @@ USER node
 COPY --chown=node:node frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,id=simpletickets-npm-${TARGETARCH},target=/home/node/.npm,uid=1000,gid=1000,mode=0700,sharing=locked \
     npm ci --prefer-offline
-COPY --chown=node:node frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
+COPY --chown=node:node frontend/index.html frontend/tsconfig.json frontend/vite.config.ts frontend/compress.ts ./
 COPY --chown=node:node frontend/src ./src
 RUN npm run build
 
@@ -77,7 +77,8 @@ COPY --chown=0:1000 --chmod=0440 frontend/publish.ts /app/publish.ts
 USER node
 CMD ["node", "/app/publish.ts"]
 
-FROM nginx:alpine AS nginx-runtime
+FROM nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8 AS nginx-runtime
+COPY --chown=0:101 --chmod=0440 config/nginx/encoding.js /etc/nginx/encoding.js
 COPY --chown=0:101 --chmod=0440 config/nginx/nginx.prod.conf.template /etc/nginx/nginx.prod.conf.template
 COPY --chown=0:101 --chmod=0440 config/nginx/docker-entrypoint-tls.sh /docker-entrypoint-tls.sh
 COPY --from=frontend-build --chown=0:101 /app/static/dist /srv/www/static/dist

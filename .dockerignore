@@ -23,3 +23,5 @@
 !frontend/publish.ts
 !config/nginx/nginx.prod.conf.template
 !config/nginx/docker-entrypoint-tls.sh
+!frontend/compress.ts
+!config/nginx/encoding.js

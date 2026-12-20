@@ -5,9 +5,9 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "vue-tsc --noEmit && vite build",
+        "build": "vue-tsc --noEmit && vite build && node compress.ts",
         "preview": "vite preview",
-        "typecheck": "vue-tsc --noEmit && tsc --ignoreConfig --noEmit --strict --skipLibCheck --module nodenext --target es2023 --types node publish.ts check-browser.ts",
+        "typecheck": "vue-tsc --noEmit && tsc --ignoreConfig --noEmit --strict --skipLibCheck --module nodenext --target es2023 --types node publish.ts check-browser.ts compress.ts",
         "format": "prettier --config ../.prettierrc.json --ignore-path ../.prettierignore --write \"src/**/*.{ts,vue,css}\" \"index.html\" \"*.ts\" \"*.json\"",
         "format:check": "prettier --config ../.prettierrc.json --ignore-path ../.prettierignore --check \"src/**/*.{ts,vue,css}\" \"index.html\" \"*.ts\" \"*.json\"",
         "test": "vitest run",
