@@ -68,3 +68,10 @@ cabal.project.local~
 
 # Local upstream TLS certificates and private keys
 .secrets/
+
+# Python tooling and bytecode
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.venv/

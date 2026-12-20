@@ -56,7 +56,9 @@ BREAKING CHANGE: Package renamed from my-yesod-project to simple-tickets.
 
 ## Run the required checks
 
-Use Node.js 26, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.12.0, Hadolint 2.17.0, yamllint 1.38.0, EditorConfig Checker 4.1.0 and Ruff 0.17.8. The frontend lockfile supplies ESLint, Prettier, markdownlint and the local EditorConfig Checker wrapper. Set `EDITORCONFIG_CHECKER` to use an installed binary.
+Use Node.js 26, npm, Docker with Compose v2, Bash, OpenSSL, Git and Python 3.11 or newer. Install the versions in [the Linux CI installer](scripts/install-ci-tools.sh) or their equivalents for your platform. CI uses HLint 3.10, Fourmolu 0.21.1.0, ShellCheck 0.12.0, Hadolint 2.17.0, yamllint 1.38.0, EditorConfig Checker 4.1.0, Ruff 0.17.8 and mypy 2.5.0. The frontend lockfile supplies ESLint, Prettier, markdownlint and the local EditorConfig Checker wrapper. Set `EDITORCONFIG_CHECKER` to use an installed binary.
+
+The deployment and Docker test commands use Python’s standard library. Their shell entry points preserve existing commands. Keep orchestration in Python and pass subprocess arguments as lists. CI checks every tracked Python source and stub with Ruff and strict mypy using [pyproject.toml](pyproject.toml).
 
 Run from the checkout root. The integration test starts an isolated PostgreSQL 19 container, uses generated credentials and removes that container and its temporary volume on exit. Never run the test fixtures against an application database. They clear data between examples.
 
@@ -86,7 +88,7 @@ To generate a separate upstream Yesod scaffold, run `./initialize_project.sh new
 | --- | --- |
 | Vue, TypeScript, CSS, JSON and HTML | Run `npm --prefix frontend run lint` and `npm --prefix frontend run format`. Use `npm --prefix frontend run format:check` to verify. ESLint checks Vue and TypeScript. Prettier uses four spaces. |
 | Haskell | Run `hlint --ignore-suggestions src app test` and `fourmolu -i src app test`. Warnings and errors fail checks. Suggestions are advisory. |
-| Shell, Docker and Python | Run ShellCheck on scripts and the commit hook, Hadolint on each Dockerfile and `ruff format scripts` followed by `ruff check scripts`. Hadolint reports unpinned Debian packages as informational so security updates can be installed. |
+| Shell, Docker and Python | Run ShellCheck on scripts and the commit hook, Hadolint on each Dockerfile and `ruff format scripts` followed by `ruff check scripts` and `mypy --strict scripts`. Hadolint reports unpinned Debian packages as informational so security updates can be installed. |
 | YAML, Markdown and other text | Use two-space YAML indentation. Run `yamllint --strict` with file paths and `frontend/node_modules/.bin/markdownlint-cli2 --fix '*.md' 'docs/*.md'`. EditorConfig Checker checks text hygiene. Language formatters control continuation indentation. |
 | Deployment | The quality script validates both Compose files with disposable settings and runs the [proxy checks](docs/CIS.md). Keep real credentials and certificates out of fixtures and logs. |
 

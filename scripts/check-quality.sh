@@ -10,13 +10,15 @@ files '*.md' | xargs -0 "$tools/markdownlint-cli2"
 files '*.yaml' '*.yml' | xargs -0 yamllint --strict
 files '*.sh' .githooks/commit-msg | xargs -0 shellcheck
 files 'Dockerfile*' | xargs -0 hadolint --failure-threshold warning
-files '*.py' | xargs -0 ruff check
-files '*.py' | xargs -0 ruff format --check
+files '*.py' '*.pyi' | xargs -0 ruff check
+files '*.py' '*.pyi' | xargs -0 ruff format --check
+files '*.py' '*.pyi' | xargs -0 mypy --strict
 hlint --ignore-suggestions src app test
 fourmolu --mode check src app test
 # Syntax-aware formatters own indentation for language-specific continuations.
 files | xargs -0 "${EDITORCONFIG_CHECKER:-$tools/ec}" -disable-indent-size -exclude '(^|/)(package-lock.json|stack.yaml.lock|favicon.ico)$'
 docker compose --env-file .env.example -f docker-compose.dev.yml config --quiet
 ADMIN_NETWORK=192.0.2.0/24 POSTGRES_PASSWORD=ci-only-db YESOD_ADMIN_PASSWORD=ci-only-admin docker compose --env-file .env.example -f docker-compose.prod.yml config --quiet
+python3 -m unittest discover -s scripts
 scripts/check-nginx.sh
 python3 scripts/check-nginx-traffic.py

@@ -31,3 +31,4 @@ chmod +x bin/*
 echo "$PWD/bin" >> "$GITHUB_PATH"
 pipx install yamllint==1.38.0
 pipx install ruff==0.17.8
+pipx install mypy==2.5.0
