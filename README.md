@@ -26,6 +26,8 @@ Open the NGINX port for both environments. The [shared Dockerfile](Dockerfile) b
 - In development the `assets` service runs once as `node` without network access. It copies the complete Vite output to a fresh directory, then atomically replaces the `dist` symlink. A successful exit is expected. NGINX mounts that volume read-only. Run the same `up --build` command after changing the frontend.
 - In production the `nginx-runtime` stage packages the generated HTML, hashed assets, configuration template and entry point together. Rebuild and replace the NGINX image when these change. There is no production asset volume or Node service. Roll back the whole image if necessary.
 
+Vite minifies the production bundle. The Node builder generates Brotli and gzip copies of public hashed JavaScript, CSS, SVG, JSON and text assets and verifies both against their originals. The pinned NGINX image uses njs to select an existing file from the same release. Only the original public URL is exposed. HTML, authentication, API responses and errors bypass compression. Keep Prettier on source files and leave generated output under `static/dist` untouched.
+
 NGINX serves the shell at `/`, `/tickets`, `/calendar`, `/login`, `/signup` and `/admin`. The production admin network restriction applies before serving `/admin` and before forwarding administration API requests. The shell uses `no-store`. Successful requests for Vite assets under `/static/dist/assets/` are immutable for one year. Unknown pages, missing chunks and unknown API paths return 404. Reload an old tab if it requests a retired bundle.
 
 Vue mounts only after `/api/csrf` returns the expected token metadata and the browser accepts the cookie. A bootstrap error leaves the form unavailable. Check upstream health, cookies and TLS before retrying. Yesod still handles `/api/`, legacy `/auth/`, the favicon and robots file.
@@ -56,6 +58,8 @@ NGINX runs as UID 101 with a private temporary directory. The host ports map to 
 The backend checks permissions on each request. Impersonation cannot grant permissions the actor lacks. Editing a role changes the effective permissions on subsequent requests. Startup preserves edits to existing roles. Changing the bootstrap password in the environment does not reset an existing account's password.
 
 ## Deploy a fresh HTTPS instance
+
+Production requires TLS 1.3 clients. The same minimum applies to the private mTLS connection. The HTTP request body limit is 2 MiB.
 
 Install Python 3.11 or newer and OpenSSL on the host for certificate setup. Use a separate host or Compose project for production. Point the public DNS name to the host. Make TCP ports 80 and 443 reachable and allow UDP 443 for HTTP/3. The standalone HTTP-01 listener needs port 80 free during bootstrap. Review the [CIS NGINX v3.1.0 checklist](docs/CIS.md) and the deployment-specific items before accepting traffic.
 

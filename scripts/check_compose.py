@@ -6,6 +6,8 @@ import os
 import re
 import secrets
 import shutil
+import socket
+import ssl
 import subprocess
 import tempfile
 from pathlib import Path
@@ -20,7 +22,6 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout "$folder/privkey.pem" \
     -out "$folder/fullchain.pem" -subj "/CN=$DOMAIN_NAME" \
     -addext "subjectAltName=DNS:$DOMAIN_NAME" -days 1 2>/dev/null
 cp "$folder/fullchain.pem" "$folder/chain.pem"
-openssl dhparam -dsaparam -out /etc/nginx/certs/dhparam.pem 2048 2>/dev/null
 """
 
 
@@ -39,8 +40,11 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
     }
     port = "8443" if production else "8080"
     override = work / "ports.yml"
+    ports = [f"127.0.0.1::{port}"]
+    if production:
+        ports.append("127.0.0.1::8080")
     override.write_text(
-        f'services:\n  nginx:\n    ports: !override ["127.0.0.1::{port}"]\n'
+        f"services:\n  nginx:\n    ports: !override {json.dumps(ports)}\n"
     )
     base = [
         "docker",
@@ -87,7 +91,13 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             else f"http://127.0.0.1:{published}"
         )
 
-    def request(path: str, status: int = 200) -> bytes:
+    def request(
+        path: str,
+        status: int = 200,
+        accept: str | None = None,
+        encoding: str | None = None,
+        method: str = "GET",
+    ) -> bytes:
         header = work / "headers"
         tls = (
             [
@@ -111,6 +121,9 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 "3",
                 "--retry-connrefused",
                 *tls,
+                "-X",
+                method,
+                *(["-H", f"Accept-Encoding: {accept}"] if accept else []),
                 "-D",
                 str(header),
                 origin + path,
@@ -121,6 +134,11 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             path,
             headers.splitlines()[0],
         )
+        assert re.findall(r"^content-encoding: (.+)$", headers, re.MULTILINE) == (
+            [encoding] if encoding else []
+        ), (path, accept, encoding)
+        assert "referrer-policy: strict-origin-when-cross-origin" in headers
+        assert "server: nginx/" not in headers and "x-powered-by:" not in headers
         assert "x-content-type-options: nosniff" in headers
         assert "content-security-policy:" in headers
         if production:
@@ -132,6 +150,11 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             if production:
                 assert "secure" in headers and "samesite=lax" in headers
         elif path.startswith("/static/"):
+            assert "vary: accept-encoding" in headers
+            if path.endswith(".js"):
+                assert "content-type: application/javascript" in headers
+            elif path.endswith(".css"):
+                assert "content-type: text/css" in headers
             assert "immutable" in headers and "max-age=31536000" in headers
             assert b'id="app"' not in data and "set-cookie:" not in headers
         elif path in ("/", "/login", "/signup", "/tickets", "/calendar", "/admin"):
@@ -156,12 +179,49 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             re.findall(r'"/static/dist/assets/([A-Za-z0-9_.-]+)"', html.decode())
         )
         assert all(any(name.endswith(ext) for name in paths) for ext in (".js", ".css"))
+        checksums = nginx("sha256sum /srv/www/static/dist/assets/*")
+        digests = {
+            line.split()[1].removeprefix("/srv/www"): line.split()[0]
+            for line in checksums.splitlines()
+        }
         for name in paths:
-            contents = request("/static/dist/assets/" + name)
-            assert (
-                nginx("sha256sum /srv/www/static/dist/assets/" + name).split()[0]
-                == hashlib.sha256(contents).hexdigest()
-            )
+            path = "/static/dist/assets/" + name
+            contents = request(path)
+            assert digests[path] == hashlib.sha256(contents).hexdigest()
+            if not name.endswith((".js", ".css")):
+                continue
+            variants = {"identity": contents}
+            for encoding, suffix, decoder in (
+                ("br", ".br", "brotliDecompressSync"),
+                ("gzip", ".gz", "gunzipSync"),
+            ):
+                raw = request(path, accept=encoding, encoding=encoding)
+                assert digests[path + suffix] == hashlib.sha256(raw).hexdigest()
+                decoded = subprocess.run(
+                    [
+                        "node",
+                        "-e",
+                        f"process.stdout.write(require('node:zlib').{decoder}(require('node:fs').readFileSync(0)))",
+                    ],
+                    input=raw,
+                    capture_output=True,
+                    check=True,
+                ).stdout
+                assert decoded == contents
+                variants[encoding] = raw
+                request(path + suffix, 404, "br, gzip")
+            for accept, selected in (
+                ("br, gzip", "br"),
+                ("br;q=0.2, gzip", "gzip"),
+                ("identity", None),
+                ("zstd", None),
+                ("br;q=0,gzip;q=0", None),
+            ):
+                assert (
+                    request(path, 200, accept, selected)
+                    == variants[selected or "identity"]
+                )
+            request(path, 406, "*;q=0")
         return paths
 
     try:
@@ -197,6 +257,109 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             "-ec",
             'test "$(id -u)" = 33 && test ! -e /app/static',
         )
+        for role in ["nginx", "upstream-tls"] if production else ["nginx"]:
+            edge = production and role == "nginx"
+            config = "/tmp/nginx.conf" if edge else "/etc/nginx/nginx.conf"
+            keys = (
+                "/etc/nginx/tls/privkey.pem /etc/nginx/proxy-tls/client.key"
+                if edge
+                else "/etc/nginx/upstream-tls/server.key"
+                if production
+                else ""
+            )
+            effective = compose(
+                "exec", "-T", role, "nginx", "-T", "-c", config, capture=True
+            )
+            for directive in (
+                "server_tokens off;",
+                "gzip off;",
+                "send_timeout 10s;",
+                "keepalive_timeout 10s;",
+                "client_body_timeout 10s;",
+                "client_header_timeout 10s;",
+                "client_max_body_size 2m;",
+                "large_client_header_buffers 4 8k;",
+                "error_log /dev/stderr info;",
+                "access_log /dev/stdout main;",
+                "proxy_hide_header X-Powered-By;",
+            ):
+                assert directive in effective, directive
+            assert effective.count("load_module ") == int(role == "nginx")
+            if production:
+                for directive in (
+                    "ssl_protocols TLSv1.3;",
+                    "ssl_session_tickets on;",
+                    "ssl_ecdh_curve X25519:secp384r1;",
+                    "proxy_ssl_verify on;" if edge else "ssl_verify_client on;",
+                ):
+                    assert directive in effective, directive
+            print(
+                mode,
+                role,
+                "nginx -T SHA256",
+                hashlib.sha256(effective.encode()).hexdigest(),
+            )
+            compose(
+                "exec",
+                "-T",
+                role,
+                "sh",
+                "-ec",
+                f"""
+                nginx -v
+                id
+                test "$(id -u)" = 101
+                grep -E '^CapEff:[[:space:]]+0+$' /proc/1/status
+                grep -E '^NoNewPrivs:[[:space:]]+1$' /proc/1/status
+                cat /etc/apk/repositories
+                stat -c '%n %u:%g:%a' /etc/nginx {config} /tmp /tmp/nginx.pid {keys}
+                for key in {keys}; do test "$(stat -c %a "$key")" = 400; done
+            """,
+            )
+        if production:
+            http_port = (
+                compose("port", "nginx", "8080", capture=True).strip().rsplit(":", 1)[1]
+            )
+            redirect = subprocess.check_output(
+                [
+                    "curl",
+                    "--noproxy",
+                    "*",
+                    "-sS",
+                    "-o",
+                    os.devnull,
+                    "-w",
+                    "%{http_code} %{redirect_url}",
+                    "-H",
+                    f"Host: {DOMAIN}",
+                    f"http://127.0.0.1:{http_port}/tickets",
+                ],
+                text=True,
+            )
+            assert redirect == f"301 https://{DOMAIN}/tickets", redirect
+            ctx = ssl.create_default_context(cafile=str(work / "test.crt"))
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+            with (
+                socket.create_connection(
+                    ("127.0.0.1", int(origin.rsplit(":", 1)[1])), timeout=10
+                ) as conn,
+                ctx.wrap_socket(conn, server_hostname=DOMAIN) as tls_conn,
+            ):
+                print("Test handshake", tls_conn.cipher())
+            ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+            with socket.create_connection(
+                ("127.0.0.1", int(origin.rsplit(":", 1)[1])), timeout=10
+            ) as conn:
+                try:
+                    ctx.wrap_socket(conn, server_hostname=DOMAIN).close()
+                except ssl.SSLError as error:
+                    assert "PROTOCOL_VERSION" in str(error), error
+                else:
+                    raise AssertionError("TLS 1.2 unexpectedly accepted")
+        request("/.hidden", 403)
+        request("/", 405, method="PUT")
+        request("/login", accept="br, gzip")
+        request("/static/dist/assets/missing.js", 404, "br, gzip")
         original = bundle()
         compose(
             "exec",
@@ -208,8 +371,8 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         )
         for path in ("/unknown", "/static/dist/assets/missing.js", "/api/unknown"):
             request(path, 404)
-        assert b'id="app"' not in request("/auth/login")
-        assert json.loads(request("/api/csrf")) == {
+        assert b'id="app"' not in request("/auth/login", accept="br, gzip")
+        assert json.loads(request("/api/csrf", accept="br, gzip")) == {
             "header": "x-xsrf-token",
             "cookie": "XSRF-TOKEN",
         }
@@ -225,6 +388,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             ".dockerignore",
             "config/nginx/nginx.prod.conf.template",
             "config/nginx/docker-entrypoint-tls.sh",
+            "config/nginx/encoding.js",
         ):
             (context / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, context / name)
