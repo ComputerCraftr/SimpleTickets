@@ -779,27 +779,6 @@ updateAddress aid AddressInput{..} now =
         , AddressUpdatedAt =. now
         ]
 
-validateUserReferences :: Maybe Int64 -> [Int64] -> Maybe Int64 -> DB Bool
-validateUserReferences mCompany sites primary = do
-    companyValid <- case mCompany of
-        Nothing -> return True
-        Just cid -> isJust <$> lockedCompany (toSqlKey cid)
-    siteRecords <- mapM (lockedSite . toSqlKey) (sort $ ordNub sites)
-    let sitesValid = all (maybe False siteLocationIsActive) siteRecords
-        primaryValid = maybe True (`elem` sites) primary
-    return $ companyValid && sitesValid && primaryValid
-
-replaceUserSites :: UserId -> [Int64] -> Maybe Int64 -> DB ()
-replaceUserSites uid rawIds mPrimary = do
-    deleteWhere [UserSiteLocationUserId ==. uid]
-    let uniqueIds = ordNub rawIds
-        resolvedPrimary = case mPrimary of
-            Just p | p `elem` uniqueIds -> Just p
-            _ -> headMay uniqueIds
-    forM_ uniqueIds $ \sid -> do
-        let key = toSqlKey sid :: SiteLocationId
-        insert_ (UserSiteLocation uid key (resolvedPrimary == Just sid))
-
 loadSiteLocations :: Bool -> DB [Value]
 loadSiteLocations onlyActive = do
     let flt = [SiteLocationIsActive ==. True | onlyActive]

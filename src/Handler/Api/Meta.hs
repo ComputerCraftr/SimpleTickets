@@ -20,6 +20,7 @@ import qualified Data.Text as T
 import qualified Database.Defaults as Defaults
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Handler.Api.Admin (addressEntityJson, formatAddressSummary, siteLocationRichJson)
+import Handler.Api.Choices
 import Import
 
 data CreateCustomerUserReq = CreateCustomerUserReq
@@ -209,6 +210,8 @@ postApiCustomersR = do
 
     now <- liftIO getCurrentTime
     res <- runDB $ do
+        valid <- validateUserReferences (ccurCompanyId req) (ccurSiteLocationIds req) Nothing
+        unless valid $ lift $ invalidArgs ["Choose an existing company and active sites"]
         mDup <- getBy (UniqueUserEmail emailClean)
         case mDup of
             Just _ -> return $ Left (status409, "A user with this email already exists." :: Text)
@@ -236,13 +239,7 @@ postApiCustomersR = do
                                     , userCreatedAt = now
                                     , userUpdatedAt = now
                                     }
-                        let siteIds = ordNub (ccurSiteLocationIds req)
-                        forM_ (zip [0 :: Int ..] siteIds) $ \(idx, sid) -> do
-                            let sk = toSqlKey sid :: SiteLocationId
-                            mS <- get sk
-                            when (isJust mS)
-                                $ void
-                                $ insertBy (UserSiteLocation uid sk (idx == 0))
+                        replaceUserSites uid (ccurSiteLocationIds req) Nothing
                         roles <- entityMap <$> selectList [] []
                         roleMap <- membershipMap
                         compMap <- entityMap <$> selectList [] []

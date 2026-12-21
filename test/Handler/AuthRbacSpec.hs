@@ -162,6 +162,28 @@ spec = withApp $ do
                                 , "primarySiteLocationId" .= primary
                                 ]
                     statusIs 400
+            let customerEmail = "customer.sites@example.org" :: Text
+                customer :: [Int64] -> YesodExample App ()
+                customer sites = request $ do
+                    setMethod "POST"
+                    setUrl ApiCustomersR
+                    addTokenFromCookie
+                    addRequestHeader ("Content-Type", "application/json")
+                    setRequestBody
+                        $ encode
+                        $ object
+                            [ "email" .= customerEmail
+                            , "firstName" .= ("Test" :: Text)
+                            , "lastName" .= ("Sites" :: Text)
+                            , "companyId" .= companyId
+                            , "siteLocationIds" .= sites
+                            ]
+            customer [siteId, 999999]
+            statusIs 400
+            absent <- runDB $ count [UserEmail ==. customerEmail]
+            liftIO $ absent `shouldBe` 0
+            customer [siteId]
+            statusIs 201
             createUser (999999 :: Int64) [siteId] siteId
             createUser companyId [siteId] (999999 :: Int64)
             createUser companyId [999999 :: Int64] (999999 :: Int64)
