@@ -5,9 +5,16 @@ import type { Page } from "playwright-core";
 export async function checkTheme(page: Page): Promise<void> {
     const root = page.locator("html");
     const select = page.getByLabel("Theme");
+    const originalPath = new URL(page.url()).pathname;
+    const ready = async () => {
+        await page.getByRole("heading", { name: "Inventory", exact: true }).waitFor();
+        assert.equal(new URL(page.url()).pathname, originalPath);
+    };
+    await ready();
     await page.evaluate(() => localStorage.setItem("simple-tickets-theme", "invalid"));
     await page.reload();
     await select.waitFor();
+    await ready();
     assert.equal(await select.inputValue(), "system");
     await select.selectOption("system");
     await page.emulateMedia({ colorScheme: "dark" });
@@ -15,6 +22,7 @@ export async function checkTheme(page: Page): Promise<void> {
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     await page.reload();
     await select.waitFor();
+    await ready();
     assert.equal(await select.inputValue(), "system");
     await page.emulateMedia({ colorScheme: "light" });
     await page.waitForFunction(() => document.documentElement.dataset.theme === "light");
@@ -24,6 +32,7 @@ export async function checkTheme(page: Page): Promise<void> {
     assert.equal(await select.inputValue(), "dark");
     await page.reload();
     await select.waitFor();
+    await ready();
     assert.equal(await select.inputValue(), "dark");
     assert.equal(await root.getAttribute("data-theme"), "dark");
     await select.selectOption("system");

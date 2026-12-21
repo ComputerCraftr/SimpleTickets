@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from check_deploy import DEPLOY, compose_environment
 
@@ -27,6 +28,16 @@ cp "$folder/fullchain.pem" "$folder/chain.pem"
 mkdir -p /var/www/certbot/.well-known/acme-challenge
 printf 'local-token' > /var/www/certbot/.well-known/acme-challenge/check
 """
+
+
+def browser_command(origin: str) -> list[str]:
+    command = ["node", "frontend/check-browser.ts", origin]
+    if os.environ.get("SIMPLETICKETS_BROWSER_ISOLATION") == "1":
+        port = urlsplit(origin).port
+        if port is None:
+            raise ValueError("Browser isolation requires an explicit port")
+        return ["scripts/browser-isolated.sh", str(port), *command]
+    return command
 
 
 def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
@@ -535,9 +546,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             "header": "x-xsrf-token",
             "cookie": "XSRF-TOKEN",
         }
-        subprocess.run(
-            ["node", "frontend/check-browser.ts", origin], env=env, check=True
-        )
+        subprocess.run(browser_command(origin), env=env, check=True)
         if production:
             verify_production_db()
             verify_schema_drift()
@@ -558,7 +567,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
 
             app_query((ROOT / "test/fixtures/inventory_scale.sql").read_text())
             subprocess.run(
-                ["node", "frontend/check-browser.ts", origin],
+                browser_command(origin),
                 env=env | {"SIMPLETICKETS_SCALE_TEST": "1"},
                 check=True,
             )
