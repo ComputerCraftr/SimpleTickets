@@ -6,6 +6,7 @@
 !package.yaml
 !app/**/*.hs
 !src/**/*.hs
+!sql/postgres_indexes.sql
 !config/settings.yml
 !config/models.persistentmodels
 !config/routes.yesodroutes

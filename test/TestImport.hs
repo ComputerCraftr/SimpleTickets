@@ -7,7 +7,7 @@ module TestImport (
     module X,
 ) where
 
-import Application (makeFoundation, makeLogWare)
+import Application (makeFoundationWith, makeLogWare, shutdownApp)
 import Auth.Password (hashPasswordText)
 import ClassyPrelude as X hiding (Handler, delete, deleteBy)
 import Data.Aeson (Value, encode, object, (.=))
@@ -47,16 +47,18 @@ runHandler handler = do
     fakeHandlerGetLogger appLogger app handler
 
 withApp :: SpecWith (TestApp App) -> Spec
-withApp = before $ do
-    settings <-
-        loadYamlSettings
-            ["config/test-settings.yml", "config/settings.yml"]
-            []
-            useEnv
-    foundation <- makeFoundation settings
-    wipeDB foundation
-    logWare <- liftIO $ makeLogWare foundation
-    return (foundation, logWare)
+withApp = beforeAll setup . afterAll (shutdownApp . fst) . beforeWith reset
+  where
+    setup = do
+        settings <-
+            loadYamlSettings
+                ["config/test-settings.yml", "config/settings.yml"]
+                []
+                useEnv
+        foundation <- makeFoundationWith (pure ()) settings
+        logWare <- makeLogWare foundation
+        return (foundation, logWare)
+    reset testApp = wipeDB (fst testApp) >> pure testApp
 
 wipeDB :: App -> IO ()
 wipeDB app = runDBWithApp app $ do

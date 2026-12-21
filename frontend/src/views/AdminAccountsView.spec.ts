@@ -9,7 +9,6 @@ vi.mock("../services/api", () => ({ requestJson }));
 vi.mock("../composables/useAuth", () => ({
     useAuth: () => ({
         session: ref({ permissions: ["accounts.manage", "sites.manage"] }),
-        refresh: vi.fn(),
     }),
 }));
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -24,6 +23,11 @@ describe("AdminAccountsView", () => {
         const wrapper = mount(AdminAccountsView, { attachTo: document.body });
         await flushPromises();
         expect(requestJson).toHaveBeenCalledWith("/api/admin/users");
+        const urls = requestJson.mock.calls.map(([url]) => url);
+        expect(urls.filter((url) => url === "/api/companies")).toHaveLength(1);
+        expect(urls.filter((url) => url.endsWith("/site-locations"))).toEqual([
+            "/api/admin/site-locations",
+        ]);
         for (const theme of ["light", "dark"]) {
             document.documentElement.setAttribute("data-theme", theme);
             document.documentElement.classList.toggle("dark", theme === "dark");

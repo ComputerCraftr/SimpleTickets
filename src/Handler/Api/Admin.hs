@@ -22,12 +22,14 @@ module Handler.Api.Admin (
     siteLocationRichJson,
 ) where
 
-import Auth.Password (hashPasswordText)
+import Auth.Password (hashPasswordText, passwordLengthError)
+import qualified Auth.Permissions as Perm
 import Auth.RBAC
 import Data.Aeson (withObject, (.!=), (.:!), (.:?))
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
+import qualified Database.Defaults as Defaults
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Import
 
@@ -242,13 +244,13 @@ getApiSiteLocationsR = do
 
 getApiAdminSiteLocationsR :: Handler Value
 getApiAdminSiteLocationsR = do
-    void $ requirePermission "sites.manage"
+    void $ requirePermission Perm.manageSites
     items <- runDB $ loadSiteLocations False
     returnJson $ object ["items" .= items]
 
 postApiAdminSiteLocationsR :: Handler Value
 postApiAdminSiteLocationsR = do
-    void $ requirePermission "sites.manage"
+    void $ requirePermission Perm.manageSites
     req <- requireCheckJsonBody :: Handler CreateSiteReq
     let codeClean = T.toUpper $ T.strip (csrCode req)
         nameClean = T.strip (csrName req)
@@ -291,7 +293,7 @@ postApiAdminSiteLocationsR = do
 
 patchApiAdminSiteLocationR :: SiteLocationId -> Handler Value
 patchApiAdminSiteLocationR sid = do
-    void $ requirePermission "sites.manage"
+    void $ requirePermission Perm.manageSites
     req <- requireCheckJsonBody :: Handler UpdateSiteReq
     now <- liftIO getCurrentTime
 
@@ -330,7 +332,7 @@ patchApiAdminSiteLocationR sid = do
 
 patchApiAdminCompanyR :: CompanyId -> Handler Value
 patchApiAdminCompanyR cid = do
-    void $ requirePermission "sites.manage"
+    void $ requirePermission Perm.manageSites
     req <- requireCheckJsonBody :: Handler UpdateCompanyReq
     now <- liftIO getCurrentTime
 
@@ -373,13 +375,13 @@ patchApiAdminCompanyR cid = do
 
 getApiAdminUsersR :: Handler Value
 getApiAdminUsersR = do
-    void $ requirePermission "accounts.manage"
+    void $ requirePermission Perm.manageAccounts
     items <- runDB loadAllUsersRich
     returnJson $ object ["items" .= items]
 
 postApiAdminUsersR :: Handler Value
 postApiAdminUsersR = do
-    void $ requirePermission "accounts.manage"
+    void $ requirePermission Perm.manageAccounts
     req <- requireCheckJsonBody :: Handler CreateUserReq
     let firstClean = T.strip (curFirstName req)
         lastClean = T.strip (curLastName req)
@@ -391,7 +393,7 @@ postApiAdminUsersR = do
                 [ if T.null firstClean then Just ("First name is required." :: Text) else Nothing
                 , if T.null lastClean then Just "Last name is required." else Nothing
                 , if not ("@" `T.isInfixOf` emailClean) then Just "Valid email is required." else Nothing
-                , if T.length passRaw < 10 then Just "Password must be at least 10 characters." else Nothing
+                , passwordLengthError passRaw
                 ]
     unless (null errs)
         $ sendStatusJSON status400
@@ -450,7 +452,7 @@ postApiAdminUsersR = do
 
 patchApiAdminUserR :: UserId -> Handler Value
 patchApiAdminUserR targetUid = do
-    ctx <- requirePermission "accounts.manage"
+    ctx <- requirePermission Perm.manageAccounts
     req <- requireCheckJsonBody :: Handler UpdateUserReq
     now <- liftIO getCurrentTime
 
@@ -486,10 +488,10 @@ patchApiAdminUserR targetUid = do
     mPassHash <- case nonEmptyTrim (uurPassword req) of
         Nothing -> return Nothing
         Just p -> do
-            when (T.length p < 10)
-                $ sendStatusJSON status400
-                $ object
-                    ["errors" .= (["Password must be at least 10 characters."] :: [Text])]
+            forM_ (passwordLengthError p) $ \message ->
+                sendStatusJSON status400
+                    $ object
+                        ["errors" .= [message]]
             Just <$> hashPasswordText p
 
     res <- runDB $ do
@@ -498,7 +500,7 @@ patchApiAdminUserR targetUid = do
             Nothing -> return $ Left (status404, "User not found." :: Text)
             Just existing -> do
                 -- Prevent demoting or deactivating the last active admin
-                mAdminRole <- getBy (UniqueRoleCode "admin")
+                mAdminRole <- getBy (UniqueRoleCode Defaults.adminRoleCode)
                 let isCurrentlyAdmin = fmap entityKey mAdminRole == Just (userRoleId existing)
                     willStayAdmin = case uurRoleId req of
                         Nothing -> isCurrentlyAdmin
@@ -559,7 +561,7 @@ applyUserUpdate targetUid req mPassHash now = do
 
 getApiAdminRolesR :: Handler Value
 getApiAdminRolesR = do
-    void $ requirePermission "accounts.manage"
+    void $ requirePermission Perm.manageAccounts
     (rolesVal, permsVal) <- runDB $ do
         roleEnts <- selectList [] [Asc RoleId]
         permEnts <- selectList [] [Asc PermissionId]
@@ -600,7 +602,7 @@ getApiAdminRolesR = do
 
 patchApiAdminRolePermissionsR :: RoleId -> Handler Value
 patchApiAdminRolePermissionsR rid = do
-    void $ requirePermission "accounts.manage"
+    void $ requirePermission Perm.manageAccounts
     req <- requireCheckJsonBody :: Handler UpdateRolePermsReq
 
     res <- runDB $ do
@@ -608,8 +610,8 @@ patchApiAdminRolePermissionsR rid = do
         case mRole of
             Nothing -> return $ Left (status404, "Role not found." :: Text)
             Just r ->
-                if roleCode r == "admin" && notElem "accounts.manage" (urpPermissionCodes req)
-                    then return $ Left (status400, "Admin role must retain accounts.manage permission.")
+                if roleCode r == Defaults.adminRoleCode && notElem Perm.manageAccounts (urpPermissionCodes req)
+                    then return $ Left (status400, "Admin role must retain " <> Perm.manageAccounts <> " permission.")
                     else do
                         permEnts <- selectList [PermissionCode <-. urpPermissionCodes req] []
                         deleteWhere [RolePermissionRoleId ==. rid]
@@ -631,7 +633,7 @@ patchApiAdminRolePermissionsR rid = do
 
 postApiAdminImpersonateR :: Handler Value
 postApiAdminImpersonateR = do
-    ctx <- requireActorPermission "accounts.impersonate"
+    ctx <- requireActorPermission Perm.impersonateAccounts
     req <- requireCheckJsonBody :: Handler StartImpersonationReq
     let actorUid = entityKey (acActor ctx)
         targetUid = toSqlKey (sirTargetUserId req) :: UserId
@@ -676,11 +678,14 @@ postApiAdminImpersonateR = do
             newCtx <- requireAuthContext
             returnJson (authSessionJson newCtx)
 
+impersonationLogLimit :: Int
+impersonationLogLimit = 100
+
 getApiAdminImpersonationLogsR :: Handler Value
 getApiAdminImpersonationLogsR = do
-    void $ requireAnyPermission ["accounts.impersonate", "accounts.manage"]
+    void $ requireAnyPermission [Perm.impersonateAccounts, Perm.manageAccounts]
     items <- runDB $ do
-        logs <- selectList [] [Desc ImpersonationLogStartedAt, LimitTo 100]
+        logs <- selectList [] [Desc ImpersonationLogStartedAt, LimitTo impersonationLogLimit]
         let uids =
                 ordNub
                     $ concatMap (\(Entity _ l) -> [impersonationLogActorUserId l, impersonationLogTargetUserId l]) logs

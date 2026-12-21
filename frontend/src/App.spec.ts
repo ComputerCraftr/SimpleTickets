@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mount, flushPromises } from "@vue/test-utils";
@@ -71,6 +71,41 @@ describe("App.vue", () => {
         expect(wrapper.find('a[href="/admin"]').exists()).toBe(false);
         expect(wrapper.find('a[href="/calendar"]').exists()).toBe(false);
         wrapper.unmount();
+    });
+
+    it("refreshes once through the route guard when impersonation ends on the same page", async () => {
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: ["/tickets", "/login", "/admin", "/calendar"].map((path) => ({
+                path,
+                component: { template: "<div />" },
+            })),
+        });
+        await router.push("/tickets");
+        const { session, refresh } = useAuth();
+        session.value = { authenticated: true, impersonating: true };
+        const wrapper = mount(App, { global: { plugins: [router] } });
+        await flushPromises();
+        router.beforeEach(async () => {
+            await refresh();
+        });
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(Response.json({ authenticated: true }))
+            .mockResolvedValueOnce(Response.json({ authenticated: true }));
+        vi.stubGlobal("fetch", fetchMock);
+        try {
+            await wrapper.get('[role="status"] button').trigger("click");
+            await flushPromises();
+            expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+                "/api/auth/impersonate/stop",
+                "/api/auth/me",
+            ]);
+            expect(wrapper.find('[role="status"]').exists()).toBe(false);
+        } finally {
+            wrapper.unmount();
+            vi.unstubAllGlobals();
+        }
     });
 
     it("includes darkreader-lock meta and enable-javascript.com noscript warning in index.html", () => {

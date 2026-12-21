@@ -32,6 +32,7 @@ dependencies:
 - fast-logger >=3.2
 - wai-logger >=2.4
 - file-embed
+- resource-pool
 - password >=3.0
 - safe
 - unordered-containers
@@ -43,6 +44,10 @@ dependencies:
 - foreign-store
 - blaze-html
 - blaze-markup
+
+extra-source-files:
+- sql/postgres_indexes.sql
+- sql/migrations/*.sql
 
 library:
   source-dirs: src
@@ -77,6 +82,8 @@ executables:
 tests:
   simple-tickets-test:
     main: Spec.hs
+    build-tools:
+    - hspec-discover:hspec-discover
     source-dirs: test
     ghc-options: -Wall
     dependencies:

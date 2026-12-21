@@ -7,6 +7,7 @@ module Handler.Api.Stats (
     getApiStatsReportsCsvR,
 ) where
 
+import qualified Auth.Permissions as Perm
 import Auth.RBAC (requirePermission)
 import qualified Data.Text as T
 import qualified Data.Time.Calendar as Cal
@@ -17,7 +18,7 @@ import Import
 
 getApiStatsCalendarR :: Handler Value
 getApiStatsCalendarR = do
-    void $ requirePermission "reports.view"
+    void $ requirePermission Perm.viewReports
     (startDay, endDay, filterSql, baseParams) <- parseStatsQueryParams
 
     let dailySql =
@@ -95,7 +96,7 @@ getApiStatsCalendarR = do
 
 getApiStatsReportsR :: Handler Value
 getApiStatsReportsR = do
-    void $ requirePermission "reports.view"
+    void $ requirePermission Perm.viewReports
     (startDay, endDay, filterSql, baseParams) <- parseStatsQueryParams
 
     let baseFromWhere =
@@ -243,7 +244,7 @@ getApiStatsReportsR = do
 
 getApiStatsReportsCsvR :: Handler TypedContent
 getApiStatsReportsCsvR = do
-    void $ requirePermission "reports.view"
+    void $ requirePermission Perm.viewReports
     (_startDay, _endDay, filterSql, baseParams) <- parseStatsQueryParams
 
     let csvSql =
@@ -314,6 +315,9 @@ csvCell raw =
         escaped = T.replace "\"" "\"\"" safe
      in "\"" <> escaped <> "\""
 
+maxStatsSpanDays :: Integer
+maxStatsSpanDays = 731
+
 parseStatsQueryParams :: Handler (Cal.Day, Cal.Day, Text, [PersistValue])
 parseStatsQueryParams = do
     today <- utctDay <$> liftIO getCurrentTime
@@ -336,10 +340,12 @@ parseStatsQueryParams = do
         $ object
             ["errors" .= (["start date must be on or before end date."] :: [Text])]
 
-    when (Cal.diffDays endDay startDay > 731)
+    when (Cal.diffDays endDay startDay > maxStatsSpanDays)
         $ sendStatusJSON status400
         $ object
-            ["errors" .= (["Date range cannot exceed 24 months (731 days)."] :: [Text])]
+            [ "errors"
+                .= (["Date range cannot exceed 24 months (" <> tshow maxStatsSpanDays <> " days)."] :: [Text])
+            ]
 
     mInboxId <- parseOptionalInt64 "inboxId" mInboxTxt
     mPriorityId <- parseOptionalInt64 "priorityId" mPriorityTxt

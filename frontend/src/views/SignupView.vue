@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import { minimumPasswordLength } from "../access";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { fetchSites, requestJson, type SiteLocation } from "../services/api";
-import { useAuth } from "../composables/useAuth";
 
 const firstName = ref("");
 const lastName = ref("");
@@ -36,7 +36,6 @@ async function submit() {
                 siteLocationId: siteLocationId.value ? Number(siteLocationId.value) : undefined,
             }),
         });
-        await useAuth().refresh();
         await router.push("/tickets");
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to create your account.";
@@ -66,7 +65,7 @@ async function submit() {
                     v-model="password"
                     autocomplete="new-password"
                     type="password"
-                    minlength="10"
+                    :minlength="minimumPasswordLength"
                     required
             /></label>
             <label v-if="!siteLocationId"

@@ -1,18 +1,19 @@
 <script setup lang="ts">
+import { permission, canAccessAdmin } from "./access";
 import { onMounted, ref } from "vue";
 import { RouterLink, RouterView, useRouter } from "vue-router";
 import { requestJson, logout } from "./services/api";
 import { useAuth } from "./composables/useAuth";
 
-const { session, refresh } = useAuth();
+const { session } = useAuth();
 const router = useRouter();
 const sessionError = ref("");
 async function sessionAction(action: () => Promise<unknown>, destination: string) {
     sessionError.value = "";
     try {
         await action();
-        await refresh();
-        await router.push(destination);
+        // Run the session guard even when impersonation ends on the tickets page.
+        await router.push({ path: destination, force: true });
     } catch {
         sessionError.value = "Unable to update your session. Reload and try again.";
     }
@@ -27,6 +28,7 @@ async function stopImpersonating() {
     );
 }
 
+const themeKey = "simple-tickets-theme";
 const isDark = ref(false);
 
 /**
@@ -48,10 +50,9 @@ const applyTheme = (dark: boolean) => {
     root.classList.toggle("dark", dark);
     root.setAttribute("data-theme", dark ? "dark" : "light");
     root.style.colorScheme = dark ? "dark" : "light";
-    ensureDarkReaderLock();
 
     try {
-        localStorage.setItem("simple-tickets-theme", dark ? "dark" : "light");
+        localStorage.setItem(themeKey, dark ? "dark" : "light");
     } catch {
         // Ignore storage errors in private browsing or restricted environments
     }
@@ -66,7 +67,7 @@ onMounted(() => {
 
     let saved: string | null;
     try {
-        saved = localStorage.getItem("simple-tickets-theme");
+        saved = localStorage.getItem(themeKey);
     } catch {
         saved = null;
     }
@@ -132,24 +133,14 @@ onMounted(() => {
                             Tickets
                         </RouterLink>
                         <RouterLink
-                            v-if="session.permissions?.includes('reports.view')"
+                            v-if="session.permissions?.includes(permission.viewReports)"
                             to="/calendar"
                             active-class="bg-brand-700 text-white dark:bg-brand-600"
                             class="px-3 py-1.5 rounded-md text-sm font-semibold text-slate-800 hover:bg-slate-100 dark:text-slate-100 dark:hover:bg-slate-800 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
                         >
                             Statistics Calendar
                         </RouterLink>
-                        <a
-                            v-if="
-                                session.permissions?.some((permission) =>
-                                    [
-                                        'accounts.manage',
-                                        'sites.manage',
-                                        'accounts.impersonate',
-                                    ].includes(permission),
-                                )
-                            "
-                            href="/admin"
+                        <a v-if="canAccessAdmin(session.permissions)" href="/admin"
                             >Administration</a
                         >
                         <RouterLink v-if="!session.authenticated" to="/login">Sign in</RouterLink>

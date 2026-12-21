@@ -10,6 +10,9 @@ import type {
     UpdateTicketPayload,
 } from "../types/tickets";
 
+const csrfHeaderMeta = "csrf-header";
+const csrfCookieMeta = "csrf-cookie";
+
 function getMetaContent(name: string, fallback: string): string {
     if (typeof document === "undefined") return fallback;
     const el = document.querySelector(`meta[name="${name}"]`);
@@ -43,19 +46,21 @@ export async function bootstrapCsrf(): Promise<void> {
         throw new Error("Invalid session bootstrap");
     }
     for (const [name, content] of [
-        ["csrf-header", names.header],
-        ["csrf-cookie", names.cookie],
+        [csrfHeaderMeta, names.header],
+        [csrfCookieMeta, names.cookie],
     ]) {
-        const meta = document.createElement("meta");
+        const meta =
+            document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`) ??
+            document.createElement("meta");
         meta.name = name;
         meta.content = content;
-        document.head.appendChild(meta);
+        if (!meta.isConnected) document.head.appendChild(meta);
     }
 }
 
 function csrfHeaders(): Record<string, string> {
-    const headerName = getMetaContent("csrf-header", "X-XSRF-TOKEN");
-    const cookieName = getMetaContent("csrf-cookie", "XSRF-TOKEN");
+    const headerName = getMetaContent(csrfHeaderMeta, "X-XSRF-TOKEN");
+    const cookieName = getMetaContent(csrfCookieMeta, "XSRF-TOKEN");
     const token = getCookie(cookieName);
     return token ? { [headerName]: token } : {};
 }

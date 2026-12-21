@@ -24,6 +24,9 @@ parseSchemaMode (Just "migrate") = Right MigrateSchema
 parseSchemaMode (Just "verify") = Right VerifySchema
 parseSchemaMode (Just _) = Left "YESOD_SCHEMA_MODE must be migrate or verify"
 
+expectedSchemaVersion :: Int
+expectedSchemaVersion = 1
+
 requireProductionSchema :: (MonadIO m) => ReaderT SqlBackend m ()
 requireProductionSchema = do
     marker <- rawSql "SELECT to_regclass('public.schema_migrations')::text" []
@@ -31,12 +34,14 @@ requireProductionSchema = do
         [Single (Just _)] -> do
             versions <- rawSql "SELECT version FROM public.schema_migrations ORDER BY version" []
             case versions :: [Single Int] of
-                [Single 1] -> pure ()
+                [Single version] | version == expectedSchemaVersion -> pure ()
                 _ ->
                     liftIO
                         $ P.ioError
                         $ P.userError
-                            "Unexpected SimpleTickets schema version; expected exactly version 1. Apply the reviewed PostgreSQL migration before starting the web app."
+                        $ "Unexpected SimpleTickets schema version; expected exactly version "
+                        ++ P.show expectedSchemaVersion
+                        ++ ". Apply the reviewed PostgreSQL migration before starting the web app."
         _ ->
             liftIO
                 $ P.ioError

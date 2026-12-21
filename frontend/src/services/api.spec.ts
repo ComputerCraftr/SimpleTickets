@@ -11,6 +11,30 @@ afterEach(() => {
 });
 
 describe("bootstrapCsrf", () => {
+    it("updates existing metadata when the session is initialized again", async () => {
+        document.cookie = "custom-token=first; path=/";
+        document.cookie = "X-XSRF-TOKEN=second; path=/";
+        vi.stubGlobal(
+            "fetch",
+            vi
+                .fn()
+                .mockResolvedValueOnce(Response.json({ header: "X-First", cookie: "custom-token" }))
+                .mockResolvedValueOnce(
+                    Response.json({ header: "X-Second", cookie: "X-XSRF-TOKEN" }),
+                ),
+        );
+        await bootstrapCsrf();
+        await bootstrapCsrf();
+        for (const [name, content] of [
+            ["csrf-header", "X-Second"],
+            ["csrf-cookie", "X-XSRF-TOKEN"],
+        ]) {
+            const tags = document.head.querySelectorAll(`meta[name="${name}"]`);
+            expect(tags).toHaveLength(1);
+            expect(tags[0].getAttribute("content")).toBe(content);
+        }
+    });
+
     it("rejects a missing cookie, invalid metadata or failed bootstrap", async () => {
         const names = { header: "X-Custom-CSRF", cookie: "custom-token" };
         const fetchMock = vi

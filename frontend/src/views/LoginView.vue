@@ -2,21 +2,18 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { login } from "../services/api";
-import { useAuth } from "../composables/useAuth";
 
 const email = ref("");
 const password = ref("");
 const error = ref("");
 const busy = ref(false);
 const router = useRouter();
-const { refresh } = useAuth();
 
 async function submit() {
     busy.value = true;
     error.value = "";
     try {
         await login(email.value, password.value);
-        await refresh();
         await router.push("/tickets");
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to sign in.";

@@ -9,6 +9,7 @@ module Auth.RBAC (
     sessionActorKey,
     sessionImpersonateKey,
     sessionImpersonateLogKey,
+    clearImpersonationSession,
     maybeAuthContext,
     requireAuthContext,
     requirePermission,
@@ -20,6 +21,7 @@ module Auth.RBAC (
     formatFullName,
 ) where
 
+import qualified Auth.Permissions as Perm
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
@@ -73,19 +75,32 @@ maybeAuthContext = do
                             mLogTxt <- lookupSession sessionImpersonateLogKey
                             let mTargetUid = (toSqlKey :: Int64 -> UserId) <$> (mTargetTxt >>= readMay)
                                 mLogId = (toSqlKey :: Int64 -> ImpersonationLogId) <$> (mLogTxt >>= readMay)
+                                actorContext =
+                                    AuthContext
+                                        { acActor = actorEnt
+                                        , acActorRole = actorRole
+                                        , acActorPermissions = actorPerms
+                                        , acEffective = actorEnt
+                                        , acRole = actorRole
+                                        , acPermissions = actorPerms
+                                        , acCompany = actorComp
+                                        , acSiteLocations = actorSites
+                                        , acImpersonating = False
+                                        , acImpersonationLogId = Nothing
+                                        }
+                                useActor = do
+                                    when (isJust mTargetTxt || isJust mLogTxt) clearImpersonationSession
+                                    return $ Just actorContext
                             case mTargetUid of
-                                Just targetUid | Set.member "accounts.impersonate" actorPerms -> do
+                                Just targetUid | Set.member Perm.impersonateAccounts actorPerms -> do
                                     mTargetData <- runDB $ loadUserAuthBundle targetUid
                                     case mTargetData of
                                         Just (targetEnt, targetRole, targetPerms, targetComp, targetSites)
                                             | userIsActive (entityVal targetEnt) ->
                                                 return
                                                     $ Just
-                                                        AuthContext
-                                                            { acActor = actorEnt
-                                                            , acActorRole = actorRole
-                                                            , acActorPermissions = actorPerms
-                                                            , acEffective = targetEnt
+                                                        actorContext
+                                                            { acEffective = targetEnt
                                                             , acRole = targetRole
                                                             , acPermissions = Set.intersection actorPerms targetPerms
                                                             , acCompany = targetComp
@@ -93,45 +108,16 @@ maybeAuthContext = do
                                                             , acImpersonating = True
                                                             , acImpersonationLogId = mLogId
                                                             }
-                                        _ -> do
-                                            deleteSession sessionImpersonateKey
-                                            deleteSession sessionImpersonateLogKey
-                                            return
-                                                $ Just
-                                                    AuthContext
-                                                        { acActor = actorEnt
-                                                        , acActorRole = actorRole
-                                                        , acActorPermissions = actorPerms
-                                                        , acEffective = actorEnt
-                                                        , acRole = actorRole
-                                                        , acPermissions = actorPerms
-                                                        , acCompany = actorComp
-                                                        , acSiteLocations = actorSites
-                                                        , acImpersonating = False
-                                                        , acImpersonationLogId = Nothing
-                                                        }
-                                _ -> do
-                                    when (isJust mTargetTxt) $ do
-                                        deleteSession sessionImpersonateKey
-                                        deleteSession sessionImpersonateLogKey
-                                    return
-                                        $ Just
-                                            AuthContext
-                                                { acActor = actorEnt
-                                                , acActorRole = actorRole
-                                                , acActorPermissions = actorPerms
-                                                , acEffective = actorEnt
-                                                , acRole = actorRole
-                                                , acPermissions = actorPerms
-                                                , acCompany = actorComp
-                                                , acSiteLocations = actorSites
-                                                , acImpersonating = False
-                                                , acImpersonationLogId = Nothing
-                                                }
+                                        _ -> useActor
+                                _ -> useActor
 
 clearAuthSession :: Handler ()
 clearAuthSession = do
     deleteSession sessionActorKey
+    clearImpersonationSession
+
+clearImpersonationSession :: Handler ()
+clearImpersonationSession = do
     deleteSession sessionImpersonateKey
     deleteSession sessionImpersonateLogKey
 

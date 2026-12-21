@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { permission, auditPermissions, minimumPasswordLength } from "../access";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 import { requestJson } from "../services/api";
@@ -98,17 +99,17 @@ const createJobTitle = ref("");
 const createPhone = ref("");
 const impersonationReason = ref("");
 const error = ref("");
-const { refresh, session } = useAuth();
+const { session } = useAuth();
 const router = useRouter();
 const tabs = computed(() =>
     [
-        { id: "accounts", name: "Accounts", permissions: ["accounts.manage"] },
-        { id: "roles", name: "Roles and permissions", permissions: ["accounts.manage"] },
-        { id: "sites", name: "Companies and sites", permissions: ["sites.manage"] },
+        { id: "accounts", name: "Accounts", permissions: [permission.manageAccounts] },
+        { id: "roles", name: "Roles and permissions", permissions: [permission.manageAccounts] },
+        { id: "sites", name: "Companies and sites", permissions: [permission.manageSites] },
         {
             id: "audit",
             name: "Impersonation log",
-            permissions: ["accounts.manage", "accounts.impersonate"],
+            permissions: auditPermissions,
         },
     ].filter((tab) => tab.permissions.some((code) => session.value.permissions?.includes(code))),
 );
@@ -130,24 +131,20 @@ function moveTab(event: KeyboardEvent, index: number) {
 async function load() {
     error.value = "";
     try {
-        if (session.value.permissions?.includes("sites.manage")) {
+        const grants = session.value.permissions ?? [];
+        const manageSites = grants.includes(permission.manageSites);
+        const manageAccounts = grants.includes(permission.manageAccounts);
+        if (manageSites || manageAccounts) {
             companies.value = (await requestJson<{ items: Company[] }>("/api/companies")).items;
-            sites.value = (await requestJson<{ items: Site[] }>("/api/admin/site-locations")).items;
+            const sitesUrl = manageSites ? "/api/admin/site-locations" : "/api/site-locations";
+            sites.value = (await requestJson<{ items: Site[] }>(sitesUrl)).items;
         }
-        if (
-            session.value.permissions?.some((p) =>
-                ["accounts.manage", "accounts.impersonate"].includes(p),
-            )
-        ) {
+        if (grants.some((p) => auditPermissions.includes(p))) {
             logs.value = (
                 await requestJson<{ items: AuditLog[] }>("/api/admin/impersonation-logs")
             ).items;
         }
-        if (!session.value.permissions?.includes("accounts.manage")) return;
-        if (!companies.value.length)
-            companies.value = (await requestJson<{ items: Company[] }>("/api/companies")).items;
-        if (!sites.value.length)
-            sites.value = (await requestJson<{ items: Site[] }>("/api/site-locations")).items;
+        if (!manageAccounts) return;
         users.value = (await requestJson<{ items: User[] }>("/api/admin/users")).items;
         for (const user of users.value) {
             selectedSites.value[user.id] = user.siteLocations.map((site) => site.id);
@@ -305,7 +302,6 @@ async function impersonate(id: number) {
                 reason: impersonationReason.value || undefined,
             }),
         });
-        await refresh();
         await router.push("/tickets");
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to impersonate account.";
@@ -356,7 +352,7 @@ onMounted(load);
             id="panel-sites"
             aria-labelledby="tab-sites"
             v-show="selected === 'sites'"
-            v-if="session.permissions?.includes('sites.manage')"
+            v-if="session.permissions?.includes(permission.manageSites)"
         >
             <h2 class="text-xl font-semibold">Companies and sites</h2>
             <form @submit.prevent="createCompany">
@@ -463,7 +459,7 @@ onMounted(load);
             id="panel-accounts"
             aria-labelledby="tab-accounts"
             v-show="selected === 'accounts'"
-            v-if="session.permissions?.includes('accounts.manage')"
+            v-if="session.permissions?.includes(permission.manageAccounts)"
         >
             <form class="my-4" @submit.prevent="create">
                 <h2 class="text-xl font-semibold">Create account</h2>
@@ -475,7 +471,7 @@ onMounted(load);
                     <input
                         v-model="password"
                         type="password"
-                        minlength="10"
+                        :minlength="minimumPasswordLength"
                         required
                         autocomplete="new-password"
                 /></label>
@@ -527,7 +523,7 @@ onMounted(load);
                 <button type="submit">Create account</button>
             </form>
             <h2 class="text-xl font-semibold">Accounts</h2>
-            <label v-if="session.permissions?.includes('accounts.impersonate')"
+            <label v-if="session.permissions?.includes(permission.impersonateAccounts)"
                 >Impersonation reason (optional) <input v-model="impersonationReason"
             /></label>
             <ul>
@@ -595,7 +591,7 @@ onMounted(load);
                                 <input
                                     v-model="userPasswords[user.id]"
                                     type="password"
-                                    minlength="10"
+                                    :minlength="minimumPasswordLength"
                                     autocomplete="new-password"
                             /></label>
                             <label><input v-model="user.isActive" type="checkbox" /> Active</label>
@@ -604,7 +600,7 @@ onMounted(load);
                     </form>
                     <button
                         v-if="
-                            session.permissions?.includes('accounts.impersonate') &&
+                            session.permissions?.includes(permission.impersonateAccounts) &&
                             user.isActive &&
                             user.id !== session.user?.id &&
                             !session.impersonating
@@ -623,7 +619,7 @@ onMounted(load);
             id="panel-roles"
             aria-labelledby="tab-roles"
             v-show="selected === 'roles'"
-            v-if="session.permissions?.includes('accounts.manage')"
+            v-if="session.permissions?.includes(permission.manageAccounts)"
         >
             <h2 class="text-xl font-semibold">Roles and permissions</h2>
             <form
@@ -652,11 +648,7 @@ onMounted(load);
             id="panel-audit"
             aria-labelledby="tab-audit"
             v-show="selected === 'audit'"
-            v-if="
-                session.permissions?.some((p) =>
-                    ['accounts.manage', 'accounts.impersonate'].includes(p),
-                )
-            "
+            v-if="session.permissions?.some((p) => auditPermissions.includes(p))"
         >
             <h2 class="mt-6 text-xl font-semibold">Impersonation audit log</h2>
             <ul>

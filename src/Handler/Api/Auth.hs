@@ -10,10 +10,11 @@ module Handler.Api.Auth (
     postApiAuthImpersonateStopR,
 ) where
 
-import Auth.Password (hashPasswordText, verifyPasswordText)
+import Auth.Password (hashPasswordText, passwordLengthError, verifyPasswordText)
 import Auth.RBAC
 import Data.Aeson (withObject, (.:?))
 import qualified Data.Text as T
+import qualified Database.Defaults as Defaults
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import Import
 
@@ -77,7 +78,7 @@ postApiAuthSignupR = do
                 [ if T.null firstClean then Just ("First name is required." :: Text) else Nothing
                 , if T.null lastClean then Just "Last name is required." else Nothing
                 , if not (isValidEmail emailClean) then Just "A valid email address is required." else Nothing
-                , if T.length passRaw < 10 then Just "Password must be at least 10 characters long." else Nothing
+                , passwordLengthError passRaw
                 ]
     unless (null validationErrors)
         $ sendStatusJSON status400
@@ -116,7 +117,7 @@ postApiAuthSignupR = do
         case mExisting of
             Just _ -> return $ Left ("An account with this email address already exists." :: Text)
             Nothing -> do
-                mCustRole <- getBy (UniqueRoleCode "customer")
+                mCustRole <- getBy (UniqueRoleCode Defaults.customerRoleCode)
                 case mCustRole of
                     Nothing -> return $ Left "Customer role is not configured."
                     Just (Entity custRoleId _) -> do
@@ -158,10 +159,7 @@ postApiAuthSignupR = do
             let code = if "already exists" `T.isInfixOf` errMsg then status409 else status400
              in sendStatusJSON code $ object ["errors" .= ([errMsg] :: [Text])]
         Right uid -> do
-            setSession sessionActorKey (tshow (fromSqlKey uid))
-            deleteSession sessionImpersonateKey
-            deleteSession sessionImpersonateLogKey
-            ctx <- requireAuthContext
+            ctx <- startSession uid
             sendStatusJSON status201 (authSessionJson ctx)
 
 postApiAuthLoginR :: Handler Value
@@ -176,27 +174,33 @@ postApiAuthLoginR = do
             | userIsActive u
             , Just storedHash <- userPassword u
             , verifyPasswordText passRaw storedHash -> do
-                setSession sessionActorKey (tshow (fromSqlKey uid))
-                deleteSession sessionImpersonateKey
-                deleteSession sessionImpersonateLogKey
-                ctx <- requireAuthContext
+                ctx <- startSession uid
                 returnJson (authSessionJson ctx)
         _ ->
             sendStatusJSON status401
                 $ object
                     ["errors" .= (["Invalid email or password."] :: [Text])]
 
-postApiAuthLogoutR :: Handler Value
-postApiAuthLogoutR = do
+startSession :: UserId -> Handler AuthContext
+startSession uid = do
+    setSession sessionActorKey (tshow (fromSqlKey uid))
+    clearImpersonationSession
+    requireAuthContext
+
+endImpersonation :: Handler ()
+endImpersonation = do
     mLogTxt <- lookupSession sessionImpersonateLogKey
     case mLogTxt >>= readMay of
         Just logRawId -> do
             now <- liftIO getCurrentTime
             runDB $ update (toSqlKey logRawId :: ImpersonationLogId) [ImpersonationLogEndedAt =. Just now]
         Nothing -> return ()
+    clearImpersonationSession
+
+postApiAuthLogoutR :: Handler Value
+postApiAuthLogoutR = do
+    endImpersonation
     deleteSession sessionActorKey
-    deleteSession sessionImpersonateKey
-    deleteSession sessionImpersonateLogKey
     sendStatusJSON status204 (object [])
 
 getApiAuthMeR :: Handler Value
@@ -217,16 +221,7 @@ postApiAuthImpersonateStopR = do
         $ sendStatusJSON status400
         $ object ["errors" .= (["No active impersonation session."] :: [Text])]
 
-    mLogTxt <- lookupSession sessionImpersonateLogKey
-    case mLogTxt >>= readMay of
-        Just logRawId -> do
-            now <- liftIO getCurrentTime
-            runDB $ update (toSqlKey logRawId :: ImpersonationLogId) [ImpersonationLogEndedAt =. Just now]
-        Nothing -> return ()
-
-    deleteSession sessionImpersonateKey
-    deleteSession sessionImpersonateLogKey
-
+    endImpersonation
     ctx <- requireAuthContext
     returnJson (authSessionJson ctx)
 
@@ -257,7 +252,7 @@ resolveSignupCompany req mSite now =
                                     }
             Nothing -> case mSite of
                 Just (Entity _ site) -> return $ Just (siteLocationCompanyId site)
-                Nothing -> fmap entityKey <$> getBy (UniqueCompanyName "SimpleTickets HQ")
+                Nothing -> fmap entityKey <$> getBy (UniqueCompanyName Defaults.primaryCompanyName)
 
 isValidEmail :: Text -> Bool
 isValidEmail e =

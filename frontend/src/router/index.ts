@@ -1,3 +1,4 @@
+import { permission, canAccessAdmin } from "../access";
 import { createRouter, createWebHistory } from "vue-router";
 import AdminAccountsView from "../views/AdminAccountsView.vue";
 import SignupView from "../views/SignupView.vue";
@@ -38,14 +39,8 @@ router.beforeEach(async (to) => {
         if (to.name === "login" || to.name === "signup")
             return auth.authenticated ? "/tickets" : true;
         if (!auth.authenticated) return "/login";
-        if (
-            to.name === "admin" &&
-            !auth.permissions?.some((permission) =>
-                ["accounts.manage", "sites.manage", "accounts.impersonate"].includes(permission),
-            )
-        )
-            return "/tickets";
-        if (to.name === "calendar" && !auth.permissions?.includes("reports.view")) {
+        if (to.name === "admin" && !canAccessAdmin(auth.permissions)) return "/tickets";
+        if (to.name === "calendar" && !auth.permissions?.includes(permission.viewReports)) {
             return "/tickets";
         }
     } catch {

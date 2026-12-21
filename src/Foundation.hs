@@ -47,7 +47,11 @@ instance Yesod App where
     makeSessionBackend :: App -> IO (Maybe SessionBackend)
     makeSessionBackend _ = do
         keyFile <- Env.lookupEnv "YESOD_SESSION_KEY_FILE"
-        Just <$> defaultClientSessionBackend 120 (fromMaybe "config/client_session_key.aes" keyFile)
+        let sessionTimeoutMinutes = 120
+        Just
+            <$> defaultClientSessionBackend
+                sessionTimeoutMinutes
+                (fromMaybe "config/client_session_key.aes" keyFile)
 
     yesodMiddleware :: (ToTypedContent res) => Handler res -> Handler res
     yesodMiddleware = defaultYesodMiddleware . defaultCsrfMiddleware

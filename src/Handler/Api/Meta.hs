@@ -12,10 +12,12 @@ module Handler.Api.Meta (
     postApiCompaniesR,
 ) where
 
+import qualified Auth.Permissions as Perm
 import Auth.RBAC
 import Data.Aeson (withObject, (.!=), (.:?))
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import qualified Database.Defaults as Defaults
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Handler.Api.Admin (addressEntityJson, formatAddressSummary, siteLocationRichJson)
 import Import
@@ -118,7 +120,7 @@ getApiHealthR = do
 getApiMetaR :: Handler Value
 getApiMetaR = do
     ctx <- requireAuthContext
-    let canSeeCustomers = hasPerm "tickets.view_all" ctx || hasPerm "customers.manage" ctx
+    let canSeeCustomers = hasPerm Perm.viewAllTickets ctx || hasPerm Perm.manageCustomers ctx
 
     ( statuses
         , priorities
@@ -146,7 +148,7 @@ getApiMetaR = do
         let compMap = Map.fromList [(entityKey c, entityVal c) | c <- comps]
             addrMap = Map.fromList [(entityKey a, entityVal a) | a <- addrs]
             roleMap = Map.fromList [(entityKey r, entityVal r) | r <- roles]
-            isCustomerUser u = fmap roleCode (Map.lookup (userRoleId u) roleMap) == Just "customer"
+            isCustomerUser u = fmap roleCode (Map.lookup (userRoleId u) roleMap) == Just Defaults.customerRoleCode
             staffUsers = filter (not . isCustomerUser . entityVal) users
             custUsers = if canSeeCustomers then filter (isCustomerUser . entityVal) users else []
 
@@ -173,9 +175,9 @@ getApiMetaR = do
 
 getApiCustomersR :: Handler Value
 getApiCustomersR = do
-    void $ requireAnyPermission ["customers.manage", "tickets.view_all"]
+    void $ requireAnyPermission [Perm.manageCustomers, Perm.viewAllTickets]
     items <- runDB $ do
-        mCustRole <- getBy (UniqueRoleCode "customer")
+        mCustRole <- getBy (UniqueRoleCode Defaults.customerRoleCode)
         case mCustRole of
             Nothing -> return []
             Just (Entity custRid _) -> do
@@ -187,7 +189,7 @@ getApiCustomersR = do
 
 postApiCustomersR :: Handler Value
 postApiCustomersR = do
-    void $ requirePermission "customers.manage"
+    void $ requirePermission Perm.manageCustomers
     req <- requireCheckJsonBody :: Handler CreateCustomerUserReq
     let emailClean = T.toLower $ T.strip (ccurEmail req)
         firstClean = T.strip (ccurFirstName req)
@@ -203,7 +205,7 @@ postApiCustomersR = do
         case mDup of
             Just _ -> return $ Left (status409, "A user with this email already exists." :: Text)
             Nothing -> do
-                mCustRole <- getBy (UniqueRoleCode "customer")
+                mCustRole <- getBy (UniqueRoleCode Defaults.customerRoleCode)
                 case mCustRole of
                     Nothing -> return $ Left (status400, "Customer role is not configured.")
                     Just (Entity custRid _) -> do
@@ -252,7 +254,7 @@ getApiCompaniesR = do
 
 postApiCompaniesR :: Handler Value
 postApiCompaniesR = do
-    void $ requirePermission "sites.manage"
+    void $ requirePermission Perm.manageSites
     req <- requireCheckJsonBody :: Handler CreateCompanyReq
     let cleanName = T.strip (ccorName req)
     when (T.null cleanName)

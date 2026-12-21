@@ -4,7 +4,6 @@ import { axe } from "vitest-axe";
 import SignupView from "./SignupView.vue";
 
 const requestJson = vi.hoisted(() => vi.fn());
-const refresh = vi.hoisted(() => vi.fn());
 const push = vi.hoisted(() => vi.fn());
 vi.mock("../services/api", () => ({
     requestJson,
@@ -12,7 +11,6 @@ vi.mock("../services/api", () => ({
         .fn()
         .mockResolvedValue([{ id: 2, companyId: 1, companyName: "Acme", name: "Office" }]),
 }));
-vi.mock("../composables/useAuth", () => ({ useAuth: () => ({ refresh }) }));
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 
 describe("SignupView", () => {

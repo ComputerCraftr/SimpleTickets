@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="T extends { id: number }">
+import { pageSizes } from "../../pagination";
 import { computed } from "vue";
 import BaseCard from "./BaseCard.vue";
 import PrimaryButton from "./PrimaryButton.vue";
@@ -61,9 +62,9 @@ const handlePerPageChange = (event: Event) => {
                         @change="handlePerPageChange"
                         class="rounded-md border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600"
                     >
-                        <option :value="10">10</option>
-                        <option :value="20">20</option>
-                        <option :value="50">50</option>
+                        <option v-for="size in pageSizes" :key="size" :value="size">
+                            {{ size }}
+                        </option>
                     </select>
                 </label>
 

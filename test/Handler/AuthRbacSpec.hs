@@ -3,7 +3,7 @@
 
 module Handler.AuthRbacSpec (spec) where
 
-import Application (makeFoundation)
+import Application (makeFoundation, shutdownApp)
 import qualified Control.Exception as E
 import Data.Aeson (encode, object, (.=))
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
@@ -24,14 +24,15 @@ spec = withApp $ do
                 deleteBy (UniqueRolePermission rid pid)
                 return (rid, pid)
             settings <- liftIO $ loadYamlSettings ["config/test-settings.yml", "config/settings.yml"] [] useEnv
-            restarted <- liftIO $ makeFoundation settings
-            (permission, companies, admins, sites) <- liftIO $ runDBWithApp restarted $ do
-                entry <- getBy (UniqueRolePermission roleId permissionId)
-                companyCount <- count [CompanyName ==. "SimpleTickets HQ"]
-                (email, _) <- liftIO adminCredentials
-                adminCount <- count [UserEmail ==. email]
-                siteCount <- count [SiteLocationCode ==. "HQ"]
-                return (entry, companyCount, adminCount, siteCount)
+            (permission, companies, admins, sites) <- liftIO
+                $ E.bracket (makeFoundation settings) shutdownApp
+                $ \restarted -> runDBWithApp restarted $ do
+                    entry <- getBy (UniqueRolePermission roleId permissionId)
+                    companyCount <- count [CompanyName ==. "SimpleTickets HQ"]
+                    (email, _) <- liftIO adminCredentials
+                    adminCount <- count [UserEmail ==. email]
+                    siteCount <- count [SiteLocationCode ==. "HQ"]
+                    return (entry, companyCount, adminCount, siteCount)
             liftIO $ do
                 permission `shouldBe` Nothing
                 (companies, admins, sites) `shouldBe` (1, 1, 1)

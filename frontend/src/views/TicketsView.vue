@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { defaultPageSize } from "../pagination";
+import { permission } from "../access";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import {
@@ -26,7 +28,7 @@ import PaginatedList from "../components/ui/PaginatedList.vue";
 
 const route = useRoute();
 const { session } = useAuth();
-const isCustomer = computed(() => !session.value.permissions?.includes("tickets.manage"));
+const isCustomer = computed(() => !session.value.permissions?.includes(permission.manageTickets));
 const sites = computed(() => meta.value.siteLocations ?? []);
 
 type ViewMode = "search" | "list" | "detail" | "create";
@@ -62,7 +64,7 @@ const searchForm = reactive({
 const tickets = ref<TicketSummary[]>([]);
 const totalCount = ref(0);
 const currentPage = ref(1);
-const itemsPerPage = ref(20);
+const itemsPerPage = ref(defaultPageSize);
 const hasSearchList = ref(false);
 
 const selectedTicket = ref<TicketDetail | null>(null);
@@ -313,11 +315,13 @@ const formatDateTime = (value: string | null): string => {
     });
 };
 
+const bytesPerKiB = 1024;
+const bytesPerMiB = bytesPerKiB * bytesPerKiB;
 const formatFileSize = (bytes: number | null): string => {
     if (bytes === null || bytes < 0) return "";
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes < bytesPerKiB) return `${bytes} B`;
+    if (bytes < bytesPerMiB) return `${(bytes / bytesPerKiB).toFixed(1)} KB`;
+    return `${(bytes / bytesPerMiB).toFixed(1)} MB`;
 };
 
 const authorBadgeClass = (authorType: TicketThread["authorType"]): string => {
@@ -391,7 +395,7 @@ watch(
                     description="Search tickets by ID, subject, response body, status, priority, or date, or open a new ticket."
                 />
                 <PrimaryButton
-                    v-if="session.permissions?.includes('tickets.create')"
+                    v-if="session.permissions?.includes(permission.createTickets)"
                     variant="secondary"
                     size="sm"
                     @click="viewMode = 'create'"
@@ -813,7 +817,7 @@ watch(
                         Back to Search
                     </PrimaryButton>
                     <PrimaryButton
-                        v-if="session.permissions?.includes('tickets.manage')"
+                        v-if="session.permissions?.includes(permission.manageTickets)"
                         size="sm"
                         variant="danger"
                         @click="handleDeleteTicket"
@@ -908,7 +912,7 @@ watch(
 
                 <form
                     v-if="
-                        session.permissions?.includes('tickets.manage') &&
+                        session.permissions?.includes(permission.manageTickets) &&
                         (meta.statuses.length > 0 || meta.priorities.length > 0)
                     "
                     @submit.prevent="handleUpdateMeta"

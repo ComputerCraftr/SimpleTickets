@@ -4,10 +4,8 @@ import { axe } from "vitest-axe";
 import LoginView from "./LoginView.vue";
 
 const login = vi.hoisted(() => vi.fn());
-const refresh = vi.hoisted(() => vi.fn());
 const push = vi.hoisted(() => vi.fn());
 vi.mock("../services/api", () => ({ login }));
-vi.mock("../composables/useAuth", () => ({ useAuth: () => ({ refresh }) }));
 vi.mock("vue-router", () => ({ useRouter: () => ({ push }) }));
 
 describe("LoginView", () => {

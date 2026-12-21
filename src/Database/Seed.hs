@@ -6,9 +6,11 @@ module Database.Seed (
 ) where
 
 import Auth.Password (hashPasswordText)
+import qualified Auth.Permissions as Perm
 import ClassyPrelude.Yesod
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
+import qualified Database.Defaults as Defaults
 import Model
 import qualified Prelude as P
 import qualified System.Environment as Env
@@ -55,9 +57,9 @@ seedRoles permMap = do
 seedPrimaryCompanyAndSites :: (MonadIO m) => ReaderT SqlBackend m (CompanyId, SiteLocationId)
 seedPrimaryCompanyAndSites = do
     now <- liftIO getCurrentTime
-    mComp <- getBy (UniqueCompanyName "SimpleTickets HQ")
-    companyId <- case mComp of
-        Just (Entity cid _) -> return cid
+    mComp <- getBy (UniqueCompanyName Defaults.primaryCompanyName)
+    (companyId, primaryAddrId) <- case mComp of
+        Just (Entity cid company) -> return (cid, companyPrimaryAddressId company)
         Nothing -> do
             hqAddrId <-
                 insert
@@ -72,23 +74,23 @@ seedPrimaryCompanyAndSites = do
                         , addressCreatedAt = now
                         , addressUpdatedAt = now
                         }
-            insert
-                Company
-                    { companyName = "SimpleTickets HQ"
-                    , companyEmail = Just "support@simpletickets.local"
-                    , companyDetails = Just "Primary organization and support operations"
-                    , companyIndustry = Just "Technology"
-                    , companyWebsite = Nothing
-                    , companyKind = Just "Primary"
-                    , companyPrimaryAddressId = Just hqAddrId
-                    , companyCreatedAt = now
-                    , companyUpdatedAt = now
-                    }
+            cid <-
+                insert
+                    Company
+                        { companyName = Defaults.primaryCompanyName
+                        , companyEmail = Just "support@simpletickets.local"
+                        , companyDetails = Just "Primary organization and support operations"
+                        , companyIndustry = Just "Technology"
+                        , companyWebsite = Nothing
+                        , companyKind = Just "Primary"
+                        , companyPrimaryAddressId = Just hqAddrId
+                        , companyCreatedAt = now
+                        , companyUpdatedAt = now
+                        }
 
-    mCompany <- get companyId
-    let primaryAddrId = mCompany >>= companyPrimaryAddressId
+            return (cid, Just hqAddrId)
 
-    hqSiteId <- ensureSite companyId "HQ" "Headquarters" True primaryAddrId now
+    hqSiteId <- ensureSite companyId "HQ" "Headquarters" True (pure primaryAddrId) now
     void
         $ ensureSiteWithAddr
             companyId
@@ -122,14 +124,15 @@ ensureSite ::
     Text ->
     Text ->
     Bool ->
-    Maybe AddressId ->
+    ReaderT SqlBackend m (Maybe AddressId) ->
     UTCTime ->
     ReaderT SqlBackend m SiteLocationId
-ensureSite companyId code name isPrimary mAddrId now = do
+ensureSite companyId code name isPrimary createAddress now = do
     mExisting <- getBy (UniqueSiteLocationCode code)
     case mExisting of
         Just (Entity sid _) -> return sid
-        Nothing ->
+        Nothing -> do
+            mAddrId <- createAddress
             insert
                 SiteLocation
                     { siteLocationCompanyId = companyId
@@ -151,34 +154,22 @@ ensureSiteWithAddr ::
     (Text, Text, Maybe Text, Maybe Text, Text, Text) ->
     UTCTime ->
     ReaderT SqlBackend m SiteLocationId
-ensureSiteWithAddr companyId code name isPrimary (line1, city, st, zipCode, country, tz) now = do
-    mExisting <- getBy (UniqueSiteLocationCode code)
-    case mExisting of
-        Just (Entity sid _) -> return sid
-        Nothing -> do
-            addrId <-
-                insert
-                    Address
-                        { addressLine1 = line1
-                        , addressLine2 = Nothing
-                        , addressCity = city
-                        , addressState = st
-                        , addressPostalCode = zipCode
-                        , addressCountry = country
-                        , addressTimezone = tz
-                        , addressCreatedAt = now
-                        , addressUpdatedAt = now
-                        }
-            insert
-                SiteLocation
-                    { siteLocationCompanyId = companyId
-                    , siteLocationAddressId = Just addrId
-                    , siteLocationCode = code
-                    , siteLocationName = name
-                    , siteLocationIsPrimaryOffice = isPrimary
-                    , siteLocationIsActive = True
-                    , siteLocationCreatedAt = now
-                    , siteLocationUpdatedAt = now
+ensureSiteWithAddr companyId code name isPrimary (line1, city, st, zipCode, country, tz) now =
+    ensureSite companyId code name isPrimary createAddress now
+  where
+    createAddress =
+        Just
+            <$> insert
+                Address
+                    { addressLine1 = line1
+                    , addressLine2 = Nothing
+                    , addressCity = city
+                    , addressState = st
+                    , addressPostalCode = zipCode
+                    , addressCountry = country
+                    , addressTimezone = tz
+                    , addressCreatedAt = now
+                    , addressUpdatedAt = now
                     }
 
 seedBootstrapAdmin ::
@@ -188,7 +179,7 @@ seedBootstrapAdmin ::
     SiteLocationId ->
     ReaderT SqlBackend m ()
 seedBootstrapAdmin roleMap companyId hqSiteId =
-    case Map.lookup "admin" roleMap of
+    case Map.lookup Defaults.adminRoleCode roleMap of
         Nothing -> return ()
         Just adminRoleId -> do
             envEmail <- liftIO $ Env.lookupEnv "YESOD_ADMIN_EMAIL"
@@ -228,37 +219,37 @@ seedBootstrapAdmin roleMap companyId hqSiteId =
 
 defaultPermissions :: [Permission]
 defaultPermissions =
-    [ Permission "tickets.create" "Create Tickets" (Just "Open new support tickets")
+    [ Permission Perm.createTickets "Create Tickets" (Just "Open new support tickets")
     , Permission
-        "tickets.view_own"
+        Perm.viewOwnTickets
         "View Own Tickets"
         (Just "View and reply to tickets where user is the requester")
     , Permission
-        "tickets.view_all"
+        Perm.viewAllTickets
         "View All Tickets"
         (Just "Search and view all tickets across customers and sites")
     , Permission
-        "tickets.manage"
+        Perm.manageTickets
         "Manage Tickets"
         (Just "Update status/priority/assignee/site, post internal notes, and delete tickets")
     , Permission
-        "customers.manage"
+        Perm.manageCustomers
         "Manage Customers"
         (Just "View and create customer profiles")
     , Permission
-        "reports.view"
+        Perm.viewReports
         "View Statistics & Reports"
         (Just "Access Ticket Statistics Calendar, site/agent reports, and CSV exports")
     , Permission
-        "sites.manage"
+        Perm.manageSites
         "Manage Sites & Companies"
         (Just "Create and update companies, primary office addresses, and site locations")
     , Permission
-        "accounts.manage"
+        Perm.manageAccounts
         "Manage Accounts & Roles"
         (Just "Create/edit user accounts, assign roles/sites, and update role permissions")
     , Permission
-        "accounts.impersonate"
+        Perm.impersonateAccounts
         "Impersonate Accounts"
         (Just "Temporarily act as another user with full audit logging")
     ]
@@ -266,12 +257,16 @@ defaultPermissions =
 defaultRoles :: [(Role, [Text])]
 defaultRoles =
     [
-        ( Role "customer" "Customer" (Just "Can submit tickets and view/reply to their own tickets") True
-        , ["tickets.create", "tickets.view_own"]
+        ( Role
+            Defaults.customerRoleCode
+            "Customer"
+            (Just "Can submit tickets and view/reply to their own tickets")
+            True
+        , customerPermissions
         )
     ,
         ( Role "agent" "Agent" (Just "Support agent who manages tickets across assigned sites") True
-        , ["tickets.create", "tickets.view_own", "tickets.view_all", "tickets.manage", "customers.manage"]
+        , agentPermissions
         )
     ,
         ( Role
@@ -279,76 +274,66 @@ defaultRoles =
             "Supervisor"
             (Just "Support supervisor with ticket statistics and reporting access")
             True
-        ,
-            [ "tickets.create"
-            , "tickets.view_own"
-            , "tickets.view_all"
-            , "tickets.manage"
-            , "customers.manage"
-            , "reports.view"
-            ]
+        , supervisorPermissions
         )
     ,
         ( Role
-            "admin"
+            Defaults.adminRoleCode
             "Admin"
             (Just "Full administrative control including accounts, roles, sites, reports, and impersonation")
             True
-        ,
-            [ "tickets.create"
-            , "tickets.view_own"
-            , "tickets.view_all"
-            , "tickets.manage"
-            , "customers.manage"
-            , "reports.view"
-            , "sites.manage"
-            , "accounts.manage"
-            , "accounts.impersonate"
-            ]
+        , supervisorPermissions ++ [Perm.manageSites, Perm.manageAccounts, Perm.impersonateAccounts]
         )
     ]
+  where
+    customerPermissions = [Perm.createTickets, Perm.viewOwnTickets]
+    agentPermissions = customerPermissions ++ [Perm.viewAllTickets, Perm.manageTickets, Perm.manageCustomers]
+    supervisorPermissions = agentPermissions ++ [Perm.viewReports]
+
+activeState :: Text
+activeState = "active"
 
 defaultStatuses :: [TicketStatus]
 defaultStatuses =
-    [ TicketStatus "active" "Active" 1 "#16a34a" "active"
-    , TicketStatus "waiting" "Waiting" 2 "#d97706" "active"
-    , TicketStatus "resolved" "Resolved" 3 "#2563eb" "active"
-    , TicketStatus "closed" "Closed" 4 "#64748b" "active"
+    [ TicketStatus Defaults.statusCode "Active" 1 "#16a34a" activeState
+    , TicketStatus "waiting" "Waiting" 2 "#d97706" activeState
+    , TicketStatus "resolved" "Resolved" 3 "#2563eb" activeState
+    , TicketStatus "closed" "Closed" 4 "#64748b" activeState
     ]
 
 defaultPriorities :: [TicketPriority]
 defaultPriorities =
     [ TicketPriority "Low" 1 "#64748b"
-    , TicketPriority "Normal" 2 "#2563eb"
+    , TicketPriority Defaults.priorityName 2 "#2563eb"
     , TicketPriority "High" 3 "#d97706"
     , TicketPriority "Urgent" 4 "#dc2626"
     ]
 
 defaultTypes :: [TicketType]
 defaultTypes =
-    [ TicketType "Question" 1 "active"
-    , TicketType "Problem" 2 "active"
-    , TicketType "Incident" 3 "active"
-    , TicketType "Feature" 4 "active"
+    [ TicketType Defaults.ticketTypeName 1 activeState
+    , TicketType "Problem" 2 activeState
+    , TicketType "Incident" 3 activeState
+    , TicketType "Feature" 4 activeState
     ]
 
 defaultSources :: [TicketSource]
 defaultSources =
     [ TicketSource "Email"
-    , TicketSource "Web"
+    , TicketSource Defaults.sourceName
     , TicketSource "Phone"
     ]
 
 defaultInboxes :: [Inbox]
 defaultInboxes =
-    [ Inbox "Support"
+    [ Inbox Defaults.inboxName
     , Inbox "Billing"
     , Inbox "Technical"
     ]
 
 defaultThreadTypes :: [ThreadType]
 defaultThreadTypes =
-    [ ThreadType "Message" True
-    , ThreadType "Note" True
-    , ThreadType "EventInfo" False
+    [ ThreadType Defaults.messageThread True
+    , ThreadType Defaults.noteThread True
+    , ThreadType Defaults.eventThread False
     ]

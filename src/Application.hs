@@ -12,6 +12,7 @@ module Application (
     appMain,
     develMain,
     makeFoundation,
+    makeFoundationWith,
     makeLogWare,
 
     -- * for DevelMain
@@ -23,7 +24,9 @@ module Application (
     db,
 ) where
 
-import Control.Monad.Logger (NoLoggingT, liftLoc, runLoggingT, runNoLoggingT)
+import qualified Control.Exception as E
+import Control.Monad.Logger (LoggingT, NoLoggingT, liftLoc, runLoggingT, runNoLoggingT)
+import Data.Pool (destroyAllResources)
 import Database.Indexes (ensureIndexes)
 import Database.Persist.Postgresql (
     createPostgresqlPool,
@@ -67,6 +70,7 @@ import qualified System.Environment as Env
 import System.Log.FastLogger (
     defaultBufSize,
     newStdoutLoggerSet,
+    rmLoggerSet,
     toLogStr,
  )
 
@@ -81,27 +85,30 @@ import Handler.Home
 mkYesodDispatch "App" resourcesApp
 
 makeFoundation :: AppSettings -> IO App
-makeFoundation appSettings = do
+makeFoundation = makeFoundationWith seedDefaultData
+
+-- Tests reset and seed their own fixtures after preparing the schema.
+makeFoundationWith :: ReaderT SqlBackend (LoggingT IO) () -> AppSettings -> IO App
+makeFoundationWith initialize appSettings = do
     schemaModeValue <- Env.lookupEnv "YESOD_SCHEMA_MODE"
     schemaMode <- P.either (P.ioError . P.userError) pure $ parseSchemaMode schemaModeValue
     appHttpManager <- getGlobalManager
-    appLogger <- newStdoutLoggerSet defaultBufSize >>= makeYesodLogger
-    let mkFoundation appConnPool = App{..}
-        tempFoundation = mkFoundation $ error "connPool forced in tempFoundation"
-        logFunc = messageLoggerSource tempFoundation appLogger
-
-    pool <-
-        flip runLoggingT logFunc
-            $ createPostgresqlPool
-                (pgConnStr $ appDatabaseConf appSettings)
-                (pgPoolSize $ appDatabaseConf appSettings)
-
-    let prepareSchema = case schemaMode of
-            MigrateSchema -> runMigration migrateAll >> ensureIndexes
-            VerifySchema -> requireProductionSchema
-    runLoggingT (runSqlPool (prepareSchema >> seedDefaultData) pool) logFunc
-
-    return $ mkFoundation pool
+    E.bracketOnError (newStdoutLoggerSet defaultBufSize) rmLoggerSet $ \logs -> do
+        appLogger <- makeYesodLogger logs
+        let mkFoundation appConnPool = App{..}
+            tempFoundation = mkFoundation $ error "connPool forced in tempFoundation"
+            logFunc = messageLoggerSource tempFoundation appLogger
+            createPool =
+                flip runLoggingT logFunc
+                    $ createPostgresqlPool
+                        (pgConnStr $ appDatabaseConf appSettings)
+                        (pgPoolSize $ appDatabaseConf appSettings)
+            prepareSchema = case schemaMode of
+                MigrateSchema -> runMigration migrateAll >> ensureIndexes
+                VerifySchema -> requireProductionSchema
+        E.bracketOnError createPool destroyAllResources $ \pool -> do
+            runLoggingT (runSqlPool (prepareSchema >> initialize) pool) logFunc
+            return $ mkFoundation pool
 
 makeApplication :: App -> IO Application
 makeApplication foundation = do
@@ -144,11 +151,15 @@ warpSettings foundation =
 
 getApplicationDev :: IO (Settings, Application)
 getApplicationDev = do
-    settings <- getAppSettings
-    foundation <- makeFoundation settings
-    wsettings <- getDevSettings $ warpSettings foundation
-    app <- makeApplication foundation
-    return (wsettings, app)
+    (settings, _, app) <- developmentApplication
+    return (settings, app)
+
+developmentApplication :: IO (Settings, App, Application)
+developmentApplication =
+    E.bracketOnError (getAppSettings >>= makeFoundation) shutdownApp $ \foundation -> do
+        settings <- getDevSettings $ warpSettings foundation
+        app <- makeApplication foundation
+        return (settings, foundation, app)
 
 getAppSettings :: IO AppSettings
 getAppSettings = loadYamlSettings [configSettingsYml] [] useEnv
@@ -167,9 +178,9 @@ appMain = do
                 loadYamlSettingsArgs
                     [configSettingsYmlValue]
                     useEnv
-            foundation <- makeFoundation settings
-            app <- makeApplication foundation
-            runSettings (warpSettings foundation) app
+            E.bracket (makeFoundation settings) shutdownApp $ \foundation -> do
+                app <- makeApplication foundation
+                runSettings (warpSettings foundation) app
 
 runSchemaInspector :: ReaderT SqlBackend (NoLoggingT IO) () -> IO ()
 runSchemaInspector inspect = do
@@ -180,17 +191,16 @@ runSchemaInspector inspect = do
 
 getApplicationRepl :: IO (Int, App, Application)
 getApplicationRepl = do
-    settings <- getAppSettings
-    foundation <- makeFoundation settings
-    wsettings <- getDevSettings $ warpSettings foundation
-    app1 <- makeApplication foundation
-    return (getPort wsettings, foundation, app1)
+    (settings, foundation, app) <- developmentApplication
+    return (getPort settings, foundation, app)
 
 shutdownApp :: App -> IO ()
-shutdownApp _ = return ()
+shutdownApp app =
+    destroyAllResources (appConnPool app) `E.finally` rmLoggerSet (loggerSet $ appLogger app)
 
-handler :: Handler a -> IO a
-handler h = getAppSettings >>= makeFoundation >>= flip unsafeHandler h
+-- Reuse the foundation returned by getApplicationRepl across GHCi commands.
+handler :: App -> Handler a -> IO a
+handler = unsafeHandler
 
-db :: ReaderT SqlBackend Handler a -> IO a
-db = handler . runDB
+db :: App -> ReaderT SqlBackend Handler a -> IO a
+db app = handler app . runDB
