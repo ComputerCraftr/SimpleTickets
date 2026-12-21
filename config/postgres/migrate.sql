@@ -19,3 +19,8 @@ select not exists (select from schema_migrations where version = 3) as install_a
 \if :install_avatar
     \ir ../../sql/migrations/003_avatar.sql
 \endif
+
+select not exists (select from schema_migrations where version = 4) as install_dated_membership \gset
+\if :install_dated_membership
+    \ir ../../sql/migrations/004_membership_history.sql
+\endif

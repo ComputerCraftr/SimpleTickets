@@ -25,7 +25,7 @@ parseSchemaMode (Just "verify") = Right VerifySchema
 parseSchemaMode (Just _) = Left "YESOD_SCHEMA_MODE must be migrate or verify"
 
 expectedSchemaVersion :: Int
-expectedSchemaVersion = 3
+expectedSchemaVersion = 4
 
 requireProductionSchema :: (MonadIO m) => ReaderT SqlBackend m ()
 requireProductionSchema = do

@@ -167,7 +167,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         )
         assert (
             app_query("SELECT version FROM public.schema_migrations ORDER BY version")
-            == "1\n2\n3"
+            == "1\n2\n3\n4"
         )
 
     def verify_schema_drift() -> None:

@@ -173,6 +173,7 @@ TicketThread json
     assignedToId UserId Maybe
     createdByUserId UserId Maybe
     authorRole RoleId Maybe
+    authorMembership MembershipId Maybe
     createdAt UTCTime default=now()
     updatedAt UTCTime default=now()
     deriving Show Eq
@@ -187,7 +188,9 @@ ThreadAttachment json
 Membership
     userId UserId
     roleId RoleId
-    UniqueMembership userId roleId
+    grantedAt UTCTime
+    revokedAt UTCTime Maybe
+    imported Bool
     deriving Show Eq
 
 InventoryScope
@@ -224,6 +227,7 @@ Asset
 AssetEvent
     assetId AssetId
     actor UserId
+    actorMembership MembershipId Maybe
     recorded UTCTime
     effective Day
     kind Text

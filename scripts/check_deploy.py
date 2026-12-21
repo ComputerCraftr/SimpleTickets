@@ -382,13 +382,13 @@ def main() -> None:
         )
         assert (
             query("SELECT version FROM schema_migrations ORDER BY version", app=True)
-            == "1\n2\n3"
+            == "1\n2\n3\n4"
         )
         for statement in (
             "CREATE TABLE forbidden(id integer)",
             "CREATE TEMP TABLE forbidden(id integer)",
             "ALTER TABLE ticket ADD COLUMN forbidden integer",
-            "UPDATE schema_migrations SET version=4 WHERE version=3",
+            "UPDATE schema_migrations SET version=5 WHERE version=4",
             "ALTER TABLE schema_migrations ADD COLUMN forbidden integer",
             "DELETE FROM asset_event",
             "UPDATE asset_snapshot SET cost=0",
@@ -396,7 +396,7 @@ def main() -> None:
             "SET ROLE simpletickets_deploy",
         ):
             query(statement, app=True, failure="ERROR:")
-        query("UPDATE schema_migrations SET version=4 WHERE version=3")
+        query("UPDATE schema_migrations SET version=5 WHERE version=4")
         compose(
             *DEPLOY, "migrate", failure="Unexpected SimpleTickets migration version"
         )

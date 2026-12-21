@@ -20,7 +20,7 @@ begin
     end if;
     if to_regclass('public.schema_migrations') is not null then
         select array_agg(version order by version) into versions from public.schema_migrations;
-        if versions is null or versions not in (array[1], array[1,2], array[1,2,3]) then
+        if versions is null or versions not in (array[1], array[1,2], array[1,2,3], array[1,2,3,4]) then
             raise exception 'Unexpected SimpleTickets migration version; found %', versions;
         end if;
     end if;
