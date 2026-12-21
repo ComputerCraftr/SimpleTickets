@@ -177,7 +177,7 @@ def main() -> None:
             == "historic|1"
         )
         query(
-            "INSERT INTO membership(user_id,role_id) VALUES (1,2)",
+            "INSERT INTO membership(user_id,role_id,granted_at,imported) VALUES (1,2,now(),false)",
             app=True,
             database=upgrade,
         )
@@ -197,6 +197,42 @@ def main() -> None:
                 database=upgrade,
             )
             == "2"
+        )
+        assert (
+            query(
+                "SELECT imported AND revoked_at IS NULL FROM membership WHERE user_id=1 AND role_id=1",
+                app=True,
+                database=upgrade,
+            )
+            == "t"
+        )
+        query(
+            "INSERT INTO membership(user_id,role_id,granted_at,imported) VALUES (1,1,now(),false)",
+            app=True,
+            database=upgrade,
+            failure="membership_nonoverlap",
+        )
+        query(
+            "UPDATE membership SET revoked_at=now()+interval '1 second' WHERE user_id=1 AND role_id=1",
+            app=True,
+            database=upgrade,
+        )
+        query(
+            "UPDATE membership SET revoked_at=now()+interval '2 seconds' WHERE user_id=1 AND role_id=1",
+            app=True,
+            database=upgrade,
+            failure="membership history is immutable",
+        )
+        query(
+            "DELETE FROM membership WHERE user_id=1 AND role_id=1",
+            app=True,
+            database=upgrade,
+            failure="permission denied",
+        )
+        query(
+            "INSERT INTO membership(user_id,role_id,granted_at,imported) VALUES (1,1,now()+interval '1 second',false)",
+            app=True,
+            database=upgrade,
         )
         # The legacy URL was discarded and no avatar was activated during upgrade.
         assert query("SELECT count(*) FROM avatar", app=True, database=upgrade) == "0"
@@ -402,7 +438,7 @@ def main() -> None:
         )
         assert (
             query("SELECT version FROM schema_migrations ORDER BY version", app=True)
-            == "1\n2\n4"
+            == "1\n2\n3\n5"
         )
         print(
             "Explicit provisioning, migrations, rerun and restricted-role checks passed"
