@@ -337,6 +337,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
+                check=False,
                 timeout=60,
             )
             assert missing.returncode != 0 and "Missing public.schema_migrations" in (

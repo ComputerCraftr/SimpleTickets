@@ -46,6 +46,7 @@ def main() -> None:
             cwd=ROOT,
             text=True,
             capture_output=True,
+            check=False,
             timeout=120,
         )
         if failure:
