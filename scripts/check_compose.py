@@ -87,6 +87,12 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                     "curl",
                     "--noproxy",
                     "*",
+                    # A published TCP port can reset before the first worker accepts.
+                    "--retry",
+                    "3",
+                    "--retry-all-errors",
+                    "--retry-max-time",
+                    "10",
                     "--fail",
                     "-sS",
                     "--max-time",
