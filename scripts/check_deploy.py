@@ -217,6 +217,103 @@ def main() -> None:
             failure="ERROR:",
         )
         query("DELETE FROM avatar WHERE user_id=1", app=True, database=upgrade)
+        # Test a populated version 2 upgrade with a legacy URL.
+        v2 = "simpletickets_v2"
+        query(f"CREATE DATABASE {v2}")
+        query(
+            "GRANT USAGE, CREATE ON SCHEMA public TO simpletickets_schema_owner",
+            database=v2,
+        )
+        query("GRANT USAGE ON SCHEMA public TO simpletickets_app", database=v2)
+        compose(
+            "-f",
+            "docker-compose.deploy.yml",
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "-e",
+            f"PGDATABASE={v2}",
+            "--entrypoint",
+            "psql",
+            "migrate",
+            "-X",
+            "-w",
+            "-1",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "SET ROLE simpletickets_schema_owner",
+            "-f",
+            "/release/sql/migrations/001_baseline.sql",
+            "-v",
+            "upgrade_legacy=true",
+            "-f",
+            "/release/sql/migrations/002_inventory.sql",
+        )
+        query(
+            "INSERT INTO role(code,name) VALUES ('customer','Customer')",
+            app=True,
+            database=v2,
+        )
+        query(
+            "INSERT INTO \"user\"(ident,email,first_name,last_name,avatar_url) VALUES ('v2','v2@example.test','Old','User','https://invalid.example/avatar')",
+            app=True,
+            database=v2,
+        )
+        compose(*DEPLOY[:-1], "-e", f"PGDATABASE={v2}", "migrate")
+        assert query("SELECT count(*) FROM avatar", app=True, database=v2) == "0"
+        assert (
+            query(
+                "SELECT count(*) FROM information_schema.columns WHERE table_name='user' AND column_name='avatar_url'",
+                database=v2,
+            )
+            == "0"
+        )
+        compose(*DEPLOY[:-1], "-e", f"PGDATABASE={v2}", "migrate")
+        query(
+            "INSERT INTO avatar(user_id,preset,updated_at) VALUES (1,'leaf',now())",
+            app=True,
+            database=v2,
+        )
+        backup = compose(
+            "exec",
+            "-T",
+            "db",
+            "pg_dump",
+            "-U",
+            env["POSTGRES_USER"],
+            "--no-owner",
+            "--no-privileges",
+            v2,
+        )
+        restored = "simpletickets_restore"
+        query(f"CREATE DATABASE {restored}")
+        result = subprocess.run(
+            [
+                *base,
+                "exec",
+                "-T",
+                "db",
+                "psql",
+                "-X",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                env["POSTGRES_USER"],
+                "-d",
+                restored,
+            ],
+            input=backup,
+            text=True,
+            capture_output=True,
+            cwd=ROOT,
+            env=env,
+            check=False,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr
+        assert query("SELECT preset FROM avatar", database=restored) == "leaf"
         # Compare actual catalog definitions and application grants across paths.
         catalogs = (
             "SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,2",

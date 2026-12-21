@@ -82,7 +82,6 @@ create table "user" (
     "job_title" varchar null,
     "phone" varchar null,
     "mobile" varchar null,
-    "avatar_url" varchar null,
     "password" varchar null,
     "company_id" int8 null,
     "address_id" int8 null,

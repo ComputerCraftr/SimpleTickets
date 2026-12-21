@@ -1,5 +1,8 @@
 -- Existing avatar URLs are deliberately discarded and are never fetched.
+\if :fresh_install
+\else
 alter table "user" drop column avatar_url;
+\endif
 create table avatar (id serial8 primary key unique, user_id int8 not null, preset varchar null, image bytea null, updated_at timestamp with time zone not null);
 alter table avatar add constraint unique_avatar unique(user_id);
 alter table avatar add constraint avatar_user_id_fkey foreign key(user_id) references "user"(id) on delete restrict on update restrict;
