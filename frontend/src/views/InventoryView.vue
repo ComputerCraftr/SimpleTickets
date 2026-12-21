@@ -143,6 +143,11 @@ async function attempt(fn: () => Promise<void>) {
     }
 }
 async function search() {
+    if (["Reports", "Settings", "Add asset"].includes(tab.value)) {
+        rows.value = [];
+        total.value = 0;
+        return;
+    }
     const data = await assets(
         q.value,
         page.value,

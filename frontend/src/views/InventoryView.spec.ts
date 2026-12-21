@@ -16,7 +16,7 @@ describe("inventory accessibility", () => {
     beforeEach(() => {
         useAuth().session.value = {
             authenticated: true,
-            permissions: ["inventory.register", "inventory.assign"],
+            permissions: ["inventory.register", "inventory.assign", "inventory.report"],
         };
         api.mockReset();
         api.mockResolvedValue({
@@ -52,7 +52,24 @@ describe("inventory accessibility", () => {
             .trigger("click");
         await flushPromises();
         expect(wrapper.find("input[required]").exists()).toBe(true);
+        expect(loadAssets).toHaveBeenCalledTimes(1);
         expect(await axe(wrapper.element as Element)).toHaveNoViolations();
+        wrapper.unmount();
+    });
+    it("loads the asset list only when returning from Reports", async () => {
+        const wrapper = mount(InventoryView);
+        await flushPromises();
+        for (const [tab, calls] of [
+            ["Reports", 1],
+            ["Register", 2],
+        ] as const) {
+            await wrapper
+                .findAll("button")
+                .find((b) => b.text() === tab)!
+                .trigger("click");
+            await flushPromises();
+            expect(loadAssets).toHaveBeenCalledTimes(calls);
+        }
         wrapper.unmount();
     });
     it("audits a visible load error", async () => {
