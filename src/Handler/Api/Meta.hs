@@ -188,11 +188,9 @@ getApiCustomersR = do
                 roles <- entityMap <$> selectList [] []
                 roleMap <- membershipMap
                 compMap <- entityMap <$> selectList [] []
-                now <- liftIO getCurrentTime
                 links <-
-                    selectList
-                        [MembershipRoleId ==. custRid, MembershipGrantedAt <=. now, MembershipRevokedAt ==. Nothing]
-                        []
+                    rawSql "select ?? from current_membership as membership where role_id=?" [toPersistValue custRid] ::
+                        DB [Entity Membership]
                 users <-
                     selectList
                         [UserId <-. map (membershipUserId . entityVal) links]

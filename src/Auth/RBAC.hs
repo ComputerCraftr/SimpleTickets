@@ -277,7 +277,7 @@ formatFullName u =
 loadActiveMemberships :: UserId -> DB [Entity Membership]
 loadActiveMemberships uid =
     rawSql
-        "select ?? from current_membership as membership where user_id=? order by id"
+        "select ?? from membership join current_membership cm on cm.id=membership.id where membership.user_id=? order by membership.id for share of membership"
         [toPersistValue uid]
 
 loadRoles :: UserId -> DB [Entity Role]

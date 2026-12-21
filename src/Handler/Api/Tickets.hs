@@ -42,7 +42,7 @@ validateMember :: [Text] -> Text -> UserId -> ReaderT SqlBackend Handler ()
 validateMember allowed message uid = do
     codes <-
         rawSql
-            "select r.code from \"user\" u join current_membership m on m.user_id=u.id join role r on r.id=m.role_id where u.id=? and u.is_active for share of u,r"
+            "select r.code from \"user\" u join current_membership cm on cm.user_id=u.id join membership m on m.id=cm.id join role r on r.id=m.role_id where u.id=? and u.is_active for share of u,m,r"
             [toPersistValue uid] ::
             DB [Single Text]
     unless (any (\(Single code) -> code `elem` allowed) codes) $ lift $ invalidArgs [message]
@@ -291,9 +291,7 @@ postApiTicketsR = do
                 memberships <- loadActiveMemberships (fromMaybe effectiveUid resolvedRequesterId)
                 let evidence =
                         ticketAuthor False authors >>= \role -> entityKey <$> find ((== role) . membershipRoleId . entityVal) memberships
-                memberships <- loadActiveMemberships effectiveUid
-                let evidence =
-                        ticketAuthor canManage (acRole ctx) >>= \role -> entityKey <$> find ((== role) . membershipRoleId . entityVal) memberships
+                recorded <- liftIO getCurrentTime
                 threadId <-
                     insert
                         TicketThread
@@ -305,8 +303,8 @@ postApiTicketsR = do
                             , ticketThreadCreatedByUserId = resolvedRequesterId <|> Just effectiveUid
                             , ticketThreadAuthorRole = Nothing
                             , ticketThreadAuthorMembership = evidence
-                            , ticketThreadCreatedAt = now
-                            , ticketThreadUpdatedAt = now
+                            , ticketThreadCreatedAt = recorded
+                            , ticketThreadUpdatedAt = recorded
                             }
                 insertAttachments threadId (ctrAttachments req)
 
@@ -391,6 +389,7 @@ patchApiTicketR ticketId = do
                         let evidence =
                                 ticketAuthor True (acRole ctx) >>= \role -> entityKey <$> find ((== role) . membershipRoleId . entityVal) memberships
                             statusLabel = maybe "updated" ticketStatusName mNewStatus
+                        recorded <- liftIO getCurrentTime
                         void
                             $ insert
                                 TicketThread
@@ -402,8 +401,8 @@ patchApiTicketR ticketId = do
                                     , ticketThreadCreatedByUserId = Just (entityKey (acEffective ctx))
                                     , ticketThreadAuthorRole = Nothing
                                     , ticketThreadAuthorMembership = evidence
-                                    , ticketThreadCreatedAt = now
-                                    , ticketThreadUpdatedAt = now
+                                    , ticketThreadCreatedAt = recorded
+                                    , ticketThreadUpdatedAt = recorded
                                     }
                     _ -> return ()
 
@@ -481,6 +480,10 @@ postApiTicketThreadsR ticketId = do
                 let statusKey = if canManage then toSqlKey <$> cthrStatusId req else Nothing
                     assignedKey = if canManage then toSqlKey <$> cthrAssignedToId req else Nothing
 
+                memberships <- loadActiveMemberships effectiveUid
+                let evidence =
+                        ticketAuthor canManage (acRole ctx) >>= \role -> entityKey <$> find ((== role) . membershipRoleId . entityVal) memberships
+                recorded <- liftIO getCurrentTime
                 threadId <-
                     insert
                         TicketThread
@@ -492,8 +495,8 @@ postApiTicketThreadsR ticketId = do
                             , ticketThreadCreatedByUserId = Just effectiveUid
                             , ticketThreadAuthorRole = Nothing
                             , ticketThreadAuthorMembership = evidence
-                            , ticketThreadCreatedAt = now
-                            , ticketThreadUpdatedAt = now
+                            , ticketThreadCreatedAt = recorded
+                            , ticketThreadUpdatedAt = recorded
                             }
                 insertAttachments threadId (cthrAttachments req)
 
@@ -663,7 +666,9 @@ loadTicketDetail includePrivateThreads tid = do
 
             userMap <- entityMap <$> if null userIds then return [] else selectList [UserId <-. userIds] []
 
-            membershipRoles <- entityMap <$> selectList [] []
+            membershipRoles <-
+                entityMap
+                    <$> selectList [MembershipId <-. mapMaybe (ticketThreadAuthorMembership . entityVal) threadEnts] []
             let summary = toSummaryDto statusMap priorityMap inboxMap siteMap addrMap compMap userMap tid t
                 coreDto =
                     TicketDetailCoreDto
@@ -715,7 +720,8 @@ loadSingleThread thId = do
                         ]
             let uIds = catMaybes [ticketThreadCreatedByUserId th, ticketThreadAssignedToId th]
             userMap <- entityMap <$> if null uIds then return [] else selectList [UserId <-. uIds] []
-            membershipRoles <- entityMap <$> selectList [] []
+            membershipRoles <-
+                entityMap <$> selectList [MembershipId <-. maybeToList (ticketThreadAuthorMembership th)] []
             return
                 $ Just
                 $ toThreadDto threadTypeMap statusMap roleMap membershipRoles userMap attMap (Entity thId th)

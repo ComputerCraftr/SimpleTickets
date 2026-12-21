@@ -917,7 +917,8 @@ spec = withApp $ do
             liftIO
                 $ sort (map (fromSqlKey . membershipRoleId . entityVal) memberships)
                 `shouldBe` sort [custRoleRaw, agentRoleRaw]
-            let setRoles roles = request $ do
+            let setRoles :: [Int64] -> YesodExample App ()
+                setRoles roles = request $ do
                     setMethod "PATCH"
                     setUrl (ApiAdminUserR artUid)
                     addTokenFromCookie
@@ -945,8 +946,7 @@ spec = withApp $ do
                         [Asc MembershipId]
             liftIO $ do
                 length regranted `shouldBe` 2
-                isJust (membershipRevokedAt (entityVal (head regranted))) `shouldBe` True
-                membershipRevokedAt (entityVal (last regranted)) `shouldBe` Nothing
+                map (isJust . membershipRevokedAt . entityVal) regranted `shouldBe` [True, False]
 
             artLinks <- runDB $ selectList [UserSiteLocationUserId ==. artUid] []
             liftIO $ do

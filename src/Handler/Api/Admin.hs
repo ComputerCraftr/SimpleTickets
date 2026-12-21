@@ -472,7 +472,6 @@ patchApiAdminUserR :: UserId -> Handler Value
 patchApiAdminUserR targetUid = do
     ctx <- requirePermission Perm.manageAccounts
     req <- requireCheckJsonBody :: Handler UpdateUserReq
-    now <- liftIO getCurrentTime
 
     when (entityKey (acActor ctx) == targetUid && uurIsActive req == Just False)
         $ sendStatusJSON status400
@@ -491,6 +490,7 @@ patchApiAdminUserR targetUid = do
     res <- runDB $ do
         rawExecute "LOCK TABLE membership IN SHARE ROW EXCLUSIVE MODE" []
         rawExecute "LOCK TABLE \"user\" IN SHARE ROW EXCLUSIVE MODE" []
+        now <- liftIO getCurrentTime
         mExisting <-
             fmap entityVal
                 . headMay
