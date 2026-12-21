@@ -7,6 +7,7 @@ import qualified Control.Exception as E
 import qualified Data.Aeson as A
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
+import Handler.Api.ReportPolicy (exportWorkerHeapMiB, maxExportBytes, maxExportSeconds)
 import Import hiding (Number, path)
 import qualified System.Directory as D
 import qualified System.Exit as Exit
@@ -44,15 +45,20 @@ sendExport format _ rows = do
                         IO.hClose h
                         IO.hClose out
                         done <-
-                            Timeout.timeout (30 * 1000000)
+                            Timeout.timeout (maxExportSeconds * 1000000)
                                 $ P.readProcessWithExitCode
                                     "node"
-                                    ["--max-old-space-size=128", "/app/frontend/asset-export.mts", unpack format, input, output]
+                                    [ "--max-old-space-size=" <> show exportWorkerHeapMiB
+                                    , "/app/frontend/asset-export.mts"
+                                    , unpack format
+                                    , input
+                                    , output
+                                    ]
                                     ""
                         case done of
                             Just (Exit.ExitSuccess, _, _) -> do
                                 size <- D.getFileSize output
-                                if size > 8 * 1024 * 1024 then pure Nothing else Just <$> BS.readFile output
+                                if size > maxExportBytes then pure Nothing else Just <$> BS.readFile output
                             _ -> pure Nothing
     case result of
         Nothing ->

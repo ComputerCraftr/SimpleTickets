@@ -13,6 +13,7 @@ import qualified Data.Text as T
 import qualified Data.Time.Calendar as Cal
 import qualified Data.Time.Format as TimeFmt
 import Database.Persist.Sql (Single (..), rawSql)
+import Handler.Api.ReportPolicy (maxReportSpanDays, reportSpanError)
 import Handler.Api.Types
 import Import
 
@@ -315,9 +316,6 @@ csvCell raw =
         escaped = T.replace "\"" "\"\"" safe
      in "\"" <> escaped <> "\""
 
-maxStatsSpanDays :: Integer
-maxStatsSpanDays = 731
-
 parseStatsQueryParams :: Handler (Cal.Day, Cal.Day, Text, [PersistValue])
 parseStatsQueryParams = do
     today <- utctDay <$> liftIO getCurrentTime
@@ -340,11 +338,11 @@ parseStatsQueryParams = do
         $ object
             ["errors" .= (["start date must be on or before end date."] :: [Text])]
 
-    when (Cal.diffDays endDay startDay > maxStatsSpanDays)
+    when (Cal.diffDays endDay startDay > maxReportSpanDays)
         $ sendStatusJSON status400
         $ object
             [ "errors"
-                .= (["Date range cannot exceed 24 months (" <> tshow maxStatsSpanDays <> " days)."] :: [Text])
+                .= ([reportSpanError] :: [Text])
             ]
 
     mInboxId <- parseOptionalInt64 "inboxId" mInboxTxt

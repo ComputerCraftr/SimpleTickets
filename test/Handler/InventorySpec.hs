@@ -59,6 +59,21 @@ spec = do
                            , (south, Nothing, fromGregorian 2025 4 16, fromGregorian 2025 4 30)
                            ]
     withApp $ describe "Inventory API" $ do
+        it "enforces the report date span for summary, detail and exports" $ do
+            (email, password) <- liftIO adminCredentials
+            loginViaApi email password
+            let params start extra = [("start", start), ("end", "2025-01-01")] ++ extra
+            get (ApiDepreciationR, params "2024-01-01" [])
+            statusIs 200
+            get (ApiDepreciationR, params "2023-01-01" [])
+            statusIs 200
+            get (ApiDepreciationR, params "2022-12-31" [])
+            statusIs 400
+            get (ApiDepreciationR, params "2022-12-31" [("detail", "1"), ("snapshot", "test")])
+            statusIs 400
+            get (ApiDepreciationR, params "2022-12-31" [("export", "csv"), ("snapshot", "test")])
+            statusIs 400
+
         it "registers, values, transfers and reconciles an asset" $ do
             get ApiAssetsR
             statusIs 401

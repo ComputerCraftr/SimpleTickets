@@ -23,7 +23,7 @@ Open Administration and assign one or more roles. Each inventory permission uses
 
 ## Reconcile reports
 
-Choose monthly, quarterly, annual or custom dates through today. Group by company, site, category, holder or asset and drill into a currency group. Site and holder changes can produce several intervals for one asset. Daily straight-line charges start on the in-service date. After a reduction the remaining depreciable amount is spread across the remaining days. Calculations use fractional minor units until rounding cumulative amounts at reporting boundaries.
+Choose monthly, quarterly, annual or custom dates through today. The requested range may span at most 731 days. Earlier events remain available for calculating opening balances. Group by company, site, category, holder or asset and drill into a currency group. Site and holder changes can produce several intervals for one asset. Daily straight-line charges start on the in-service date. After a reduction the remaining depreciable amount is spread across the remaining days. Calculations use fractional minor units until rounding cumulative amounts at reporting boundaries.
 
 Original figures reflect events recorded by the end of the period in UTC. Updated figures include late financial registration and approved backdated events from their effective dates. Compare opening and closing book values, cost, period and accumulated depreciation, reductions, residual value, change and pending counts. Never add different currencies together.
 

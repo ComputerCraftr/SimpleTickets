@@ -17,11 +17,12 @@ import Data.FileEmbed (embedFile)
 import qualified Data.Map.Strict as M
 import qualified Data.Text as T
 import qualified Data.Text.Encoding as TE
-import Data.Time (addDays, diffUTCTime)
+import Data.Time (addDays, diffDays, diffUTCTime)
 import Database.Depreciation
 import Database.Persist.Sql (Single (..), fromSqlKey, rawExecute, rawSql, toSqlKey)
 import qualified Handler.Api.AssetExports as X
 import Handler.Api.Inventory (InventoryDB, access, allowed, checkAccess, maxMoney)
+import Handler.Api.ReportPolicy
 import Import hiding (difference)
 import qualified System.Timeout as Timeout
 
@@ -179,8 +180,8 @@ getApiDepreciationR = do
     let actor = entityKey (acActor ctx)
         effective = entityKey (acEffective ctx)
         exporting = isJust format
-        pageSize = 20
-        exportPairs = if format == Just "pdf" then 150 else 1000
+        pageSize = reportPageSize
+        exportPairs = if format == Just "pdf" then maxExportPairsPdf else maxExportPairsTabular
         args =
             [PersistDay start, PersistDay end, PersistText dimension, PersistText search]
                 ++ map toPersistValue ids
@@ -200,19 +201,25 @@ getApiDepreciationR = do
             && dimension
             `elem` ["company", "site", "category", "user", "id"]
             && T.length search
-            <= 100
+            <= fromIntegral maxSearchLength
             && page
-            <= 10000000
+            <= maxReportPage
             && all (`elem` ["csv", "xlsx", "pdf"]) format
         )
         $ invalidArgs ["Invalid report parameters"]
+    when (diffDays end start > maxReportSpanDays)
+        $ sendStatusJSON status400
+        $ object ["errors" .= ([reportSpanError] :: [Text])]
     when ((exporting || page > 0 || isJust detail) && isNothing previous)
         $ invalidArgs ["Run the report first"]
     addHeader "Cache-Control" "private, no-store"
     withReportSlot actor exporting $ do
         result <- runDB $ do
             rawExecute "set transaction isolation level repeatable read" []
-            rawExecute "set local statement_timeout='15s'" []
+            void
+                ( rawSql "select set_config('statement_timeout', ?, true)" [PersistText reportStatementTimeout] ::
+                    InventoryDB [Single Text]
+                )
             rawExecute "set local work_mem='4MB'" []
             when exporting $ do
                 checkAccess (hasPerm (Perm.inventory "export") ctx)
@@ -231,12 +238,14 @@ getApiDepreciationR = do
                 queryArgs
             let summary = isNothing detail && not exporting
                 loop !groups !details !total = do
-                    batch <- rawSql "fetch forward 128 from inventory_report" [] :: InventoryDB [Segment]
+                    batch <-
+                        rawSql ("fetch forward " <> tshow reportBatchSize <> " from inventory_report") [] ::
+                            InventoryDB [Segment]
                     case batch of
                         [] -> pure (groups, reverse details, total)
                         (_, _, _, _, _, _, _, Single countRows, Single size) : _ -> do
                             elapsed <- diffUTCTime <$> liftIO getCurrentTime <*> pure now
-                            when (elapsed > 30 || (exporting && size >= exportPairs)) tooLarge
+                            when (elapsed > maxCalculationSeconds || (exporting && size >= exportPairs)) tooLarge
                             let batchKeys = ordNub [aid | (Single aid, _, _, _, _, _, _, _, _) <- batch]
                             assets <- selectList [AssetId <-. batchKeys] []
                             history <-
@@ -245,12 +254,12 @@ getApiDepreciationR = do
                                     , AssetEventKind <-. ["value", "approve", "settings"]
                                     , AssetEventEffective <=. end
                                     ]
-                                    [Desc AssetEventId, LimitTo 4097]
+                                    [Desc AssetEventId, LimitTo (maxBatchEvents + 1)]
                             snaps <-
                                 selectList
                                     [AssetSnapshotAssetId <-. batchKeys, AssetSnapshotCutoff <=. end]
-                                    [Desc AssetSnapshotCutoff, LimitTo 256]
-                            when (length history > 4096) tooLarge
+                                    [Desc AssetSnapshotCutoff, LimitTo maxBatchSnapshots]
+                            when (length history > maxBatchEvents) tooLarge
                             let byAsset = M.fromListWith (++) [(assetEventAssetId e, [e]) | Entity _ e <- history]
                                 -- Checkpoints are optional. Replay events if no usable recent snapshot is present.
                                 byMonth = M.fromListWith (flip (++)) [(assetSnapshotAssetId s, [s]) | Entity _ s <- snaps]
@@ -337,7 +346,7 @@ getApiDepreciationR = do
                                 | Detail k@(_, code) aid a _ _ x y t late _ <- items
                                 ]
                         matrix = header : totals ++ rows
-                    when (BL.length (A.encode matrix) > 1048576) tooLarge
+                    when (BL.length (A.encode matrix) > maxReportInputBytes) tooLarge
                     pure $ Right (fmt, matrix)
         case result of
             Left response -> pure response
@@ -349,7 +358,7 @@ withReportSlot :: UserId -> Bool -> Handler Value -> Handler Value
 withReportSlot uid exporting action = do
     slots <- appReportSlots <$> getYesod
     let claim = atomicModifyIORef' slots $ \state@(active, rendering) ->
-            if uid `elem` active || length active >= 2 || (exporting && rendering)
+            if uid `elem` active || length active >= maxConcurrentReports || (exporting && rendering)
                 then (state, False)
                 else ((uid : active, rendering || exporting), True)
         release acquired = when acquired $ atomicModifyIORef' slots $ \(active, rendering) ->
@@ -359,5 +368,5 @@ withReportSlot uid exporting action = do
         if not acquired
             then run $ reject status429 "Report capacity is busy. Retry shortly."
             else do
-                result <- Timeout.timeout 60000000 (run action)
+                result <- Timeout.timeout (maxReportSeconds * 1000000) (run action)
                 maybe (run $ reject status503 "Report time limit exceeded. Narrow your report.") pure result
