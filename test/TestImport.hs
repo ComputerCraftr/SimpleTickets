@@ -58,7 +58,7 @@ withApp = beforeAll setup . afterAll (shutdownApp . fst) . beforeWith reset
         foundation <- makeFoundationWith (pure ()) settings
         logWare <- makeLogWare foundation
         return (foundation, logWare)
-    reset testApp = wipeDB (fst testApp) >> pure testApp
+    reset fixture = wipeDB (fst fixture) >> pure fixture
 
 wipeDB :: App -> IO ()
 wipeDB app = runDBWithApp app $ do

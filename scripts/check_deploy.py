@@ -90,10 +90,17 @@ def main() -> None:
         for client in ("provision", "migrate"):
             compose(*DEPLOY, client, failure="Unexpected privileges or role membership")
         query("REVOKE pg_read_all_data FROM simpletickets_deploy")
-        query("CREATE TABLE legacy(id integer)")
-        compose(*DEPLOY, "migrate", failure="Unversioned public schema")
-        assert query("SELECT to_regclass('public.legacy') IS NOT NULL") == "t"
-        query("DROP TABLE legacy")
+        for create, drop in (
+            ("CREATE TABLE legacy(id integer)", "DROP TABLE legacy"),
+            ("CREATE SCHEMA legacy", "DROP SCHEMA legacy"),
+            ("CREATE TYPE legacy AS ENUM ('old')", "DROP TYPE legacy"),
+        ):
+            query(create)
+            compose(*DEPLOY, "migrate", failure="Unversioned database")
+            assert (
+                query("SELECT to_regclass('public.schema_migrations') IS NULL") == "t"
+            )
+            query(drop)
         compose(*DEPLOY, "migrate")
         query("INSERT INTO ticket_source(name) VALUES ('release sentinel')", app=True)
         password_query = (

@@ -7,9 +7,16 @@ declare
     expected_version constant integer := 1;
 begin
     if to_regclass('public.schema_migrations') is null and exists (
-        select from pg_class where relnamespace = 'public'::regnamespace
+        -- A fresh cluster has only system schemas and an empty public schema.
+        select from pg_namespace
+        where nspname not in ('public', 'information_schema')
+          and nspname !~ '^pg_'
+        union all
+        select from pg_depend
+        where refclassid = 'pg_namespace'::regclass
+          and refobjid = 'public'::regnamespace
     ) then
-        raise exception 'Unversioned public schema; use an empty database for this release';
+        raise exception 'Unversioned database; use an empty database for this release';
     end if;
     if to_regclass('public.schema_migrations') is not null then
         if (select array_agg(version order by version) from public.schema_migrations)
