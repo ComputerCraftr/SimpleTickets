@@ -9,13 +9,26 @@ module Handler.Api.Stats (
 
 import qualified Auth.Permissions as Perm
 import Auth.RBAC (requirePermission)
+import qualified Data.ByteString as BS
 import qualified Data.Text as T
+import qualified Data.Text.Encoding as TE
 import qualified Data.Time.Calendar as Cal
 import qualified Data.Time.Format as TimeFmt
 import Database.Persist.Sql (Single (..), rawSql)
-import Handler.Api.ReportPolicy (maxReportSpanDays, reportSpanError)
+import Handler.Api.ReportPolicy
 import Handler.Api.Types
 import Import
+
+limited :: Int -> Text -> Text
+limited n query = query <> " limit " <> tshow (n + 1)
+
+statsOverflow :: Handler a
+statsOverflow =
+    sendStatusJSON status413
+        $ object
+            [ "errors"
+                .= (["Statistics exceed the report limit. Narrow the date range or add filters."] :: [Text])
+            ]
 
 getApiStatsCalendarR :: Handler Value
 getApiStatsCalendarR = do
@@ -44,6 +57,7 @@ getApiStatsCalendarR = do
         summarySql = buildSummarySql filterSql
 
     (dayRows, summaryRows) <- runDB $ do
+        applyReportDbLimits
         dRows <-
             rawSql dailySql baseParams ::
                 DB
@@ -155,11 +169,12 @@ getApiStatsReportsR = do
                 <> " GROUP BY tp.name ORDER BY COUNT(*) DESC"
 
     (summaryRows, siteRows, compRows, agentRows, statusRows, prioRows) <- runDB $ do
+        applyReportDbLimits
         sRows <-
             rawSql summarySql baseParams ::
                 DB [(Single Int, Single Int, Single Int, Single Int, Single (Maybe Int), Single (Maybe Int))]
         siRows <-
-            rawSql bySiteSql baseParams ::
+            rawSql (limited maxStatsGroups bySiteSql) baseParams ::
                 DB
                     [ ( Single (Maybe Int64)
                       , Single Text
@@ -172,18 +187,24 @@ getApiStatsReportsR = do
                       )
                     ]
         coRows <-
-            rawSql byCompanySql baseParams ::
+            rawSql (limited maxStatsGroups byCompanySql) baseParams ::
                 DB [(Single (Maybe Int64), Single Text, Single Int, Single Int, Single Int)]
         agRows <-
-            rawSql byAgentSql baseParams ::
+            rawSql (limited maxStatsGroups byAgentSql) baseParams ::
                 DB [(Single (Maybe Int64), Single Text, Single Int, Single Int, Single Int, Single (Maybe Int))]
         stRows <-
-            rawSql byStatusSql baseParams ::
+            rawSql (limited maxStatsGroups byStatusSql) baseParams ::
                 DB [(Single Text, Single Int)]
         prRows <-
-            rawSql byPrioritySql baseParams ::
+            rawSql (limited maxStatsGroups byPrioritySql) baseParams ::
                 DB [(Single Text, Single Int)]
         return (sRows, siRows, coRows, agRows, stRows, prRows)
+    when
+        ( any
+            (> maxStatsGroups)
+            [length siteRows, length compRows, length agentRows, length statusRows, length prioRows]
+        )
+        statsOverflow
 
     returnJson
         $ object
@@ -271,13 +292,14 @@ getApiStatsReportsCsvR = do
                 <> " ORDER BY t.created_at DESC, t.id DESC"
 
     rows <-
-        runDB $ rawSql csvSql baseParams ::
+        runDB (applyReportDbLimits >> rawSql (limited maxStatsCsvRows csvSql) baseParams) ::
             Handler
                 [ ( (Single Int64, Single Text, Single Text, Single Text, Single Text, Single Text)
                   , (Single Text, Single Text, Single Text, Single Cal.Day, Single (Maybe Int), Single (Maybe Int))
                   )
                 ]
 
+    when (length rows > maxStatsCsvRows) statsOverflow
     let headerRow =
             "Ticket ID,Subject,Status,Priority,Site Code,Site Name,Company,Requester,Assigned Agent,Created Date,Response Mins,Resolution Mins"
         bodyRows =
@@ -301,7 +323,8 @@ getApiStatsReportsCsvR = do
                 ) <-
                 rows
             ]
-        csvBody = T.unlines (headerRow : bodyRows)
+        csvBody = TE.encodeUtf8 (T.unlines (headerRow : bodyRows))
+    when (toInteger (BS.length csvBody) > maxExportBytes) statsOverflow
 
     addHeader "Content-Disposition" "attachment; filename=\"ticket-statistics-report.csv\""
     return $ TypedContent "text/csv; charset=utf-8" (toContent csvBody)

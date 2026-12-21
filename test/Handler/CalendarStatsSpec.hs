@@ -5,6 +5,7 @@ module Handler.CalendarStatsSpec (spec) where
 
 import Data.Aeson (encode, object, (.=))
 import Database.Persist.Sql (fromSqlKey)
+import Handler.Api.ReportPolicy (maxStatsCsvRows)
 import TestImport
 
 spec :: Spec
@@ -17,6 +18,16 @@ spec = withApp $ do
             statusIs 401
             get ApiStatsReportsCsvR
             statusIs 401
+
+        it "shares the date boundary across statistics and CSV" $ do
+            (email, password) <- liftIO adminCredentials
+            loginViaApi email password
+            forM_ [ApiStatsCalendarR, ApiStatsReportsR, ApiStatsReportsCsvR] $ \route -> do
+                get (route, [("start", "2023-01-01"), ("end", "2025-01-01")])
+                statusIs 200
+                get (route, [("start", "2022-12-31"), ("end", "2025-01-01")])
+                statusIs 400
+                bodyContains "731 days"
 
         it "aggregates daily counts and period summary across a date range" $ do
             (adminEmail, adminPass) <- liftIO adminCredentials
@@ -196,3 +207,15 @@ spec = withApp $ do
             bodyContains "Ticket ID,Subject,Status,Priority,Site Code,Site Name,Company"
             bodyContains "October report alpha"
             bodyContains "'=SUM(A1)"
+
+            let exportOctober = get (ApiStatsReportsCsvR, [("start", "2026-10-01"), ("end", "2026-10-31")])
+            sample <- runDB $ do
+                Just (Entity _ t) <- selectFirst ([] :: [Filter Ticket]) []
+                insertMany_ (replicate (maxStatsCsvRows - length octTickets) t)
+                pure t
+            exportOctober
+            statusIs 200
+            runDB $ insert_ sample
+            exportOctober
+            statusIs 413
+            bodyContains "Narrow the date range"

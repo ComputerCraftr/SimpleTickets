@@ -21,7 +21,7 @@ import Data.Time (addDays, diffDays, diffUTCTime)
 import Database.Depreciation
 import Database.Persist.Sql (Single (..), fromSqlKey, rawExecute, rawSql, toSqlKey)
 import qualified Handler.Api.AssetExports as X
-import Handler.Api.Inventory (InventoryDB, access, allowed, checkAccess, maxMoney)
+import Handler.Api.Inventory (InventoryDB, access, allowed, checkAccess, maxMoney, validCurrency)
 import Handler.Api.ReportPolicy
 import Import hiding (difference)
 import qualified System.Timeout as Timeout
@@ -201,7 +201,9 @@ getApiDepreciationR = do
             && dimension
             `elem` ["company", "site", "category", "user", "id"]
             && T.length search
-            <= fromIntegral maxSearchLength
+            <= maxSearchLength
+            && (T.null currency || validCurrency currency)
+            && all ((<= maxRevisionLength) . T.length) previous
             && page
             <= maxReportPage
             && all (`elem` ["csv", "xlsx", "pdf"]) format
@@ -216,11 +218,7 @@ getApiDepreciationR = do
     withReportSlot actor exporting $ do
         result <- runDB $ do
             rawExecute "set transaction isolation level repeatable read" []
-            void
-                ( rawSql "select set_config('statement_timeout', ?, true)" [PersistText reportStatementTimeout] ::
-                    InventoryDB [Single Text]
-                )
-            rawExecute "set local work_mem='4MB'" []
+            applyReportDbLimits
             when exporting $ do
                 checkAccess (hasPerm (Perm.inventory "export") ctx)
                 locks <-

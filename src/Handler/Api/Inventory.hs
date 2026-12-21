@@ -19,6 +19,9 @@ import Handler.Api.Choices
 import Import
 import qualified Prelude as P
 
+validCurrency :: Text -> Bool
+validCurrency code = T.length code == 3 && T.all isAsciiUpper code
+
 type InventoryDB = ReaderT SqlBackend Handler
 type Access = Text -> CompanyId -> Maybe SiteLocationId -> Maybe UserId -> Bool
 
@@ -598,7 +601,7 @@ postApiInventoryR = do
                 checkAccess (ok action)
                 code <- T.toUpper <$> label o "currency"
                 ensure
-                    (T.length code == 3 && T.all isAsciiUpper code)
+                    (validCurrency code)
                     "Use a three-letter currency code"
                 new <- insertUnique (InventoryCurrency c code)
                 ensure (isJust new) "The company already has a currency"

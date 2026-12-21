@@ -5,6 +5,7 @@
 module Handler.InventorySpec (spec) where
 
 import Data.Aeson (encode, object, (.=))
+import qualified Data.Text as T
 import Database.Depreciation
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
 import TestImport
@@ -65,6 +66,12 @@ spec = do
             let params start extra = [("start", start), ("end", "2025-01-01")] ++ extra
             get (ApiDepreciationR, params "2024-01-01" [])
             statusIs 200
+            get (ApiDepreciationR, params "2024-01-01" [("q", T.replicate 100 "a")])
+            statusIs 200
+            get (ApiDepreciationR, params "2024-01-01" [("q", T.replicate 101 "a")])
+            statusIs 400
+            get (ApiDepreciationR, params "2024-01-01" [("currency", "USDX")])
+            statusIs 400
             get (ApiDepreciationR, params "2023-01-01" [])
             statusIs 200
             get (ApiDepreciationR, params "2022-12-31" [])

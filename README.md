@@ -119,4 +119,6 @@ Use same-origin cookies. A GET to `/api/csrf` primes the CSRF cookie. Send its v
 | `/api/admin/users`, `/api/admin/roles`, `/api/admin/site-locations`, `/api/admin/companies/:id` | Account, permission and location administration |
 | `/api/admin/impersonate`, `/api/auth/impersonate/stop`, `/api/admin/impersonation-logs` | Begin, end and review impersonation |
 
+Statistics and depreciation reports accept start and end dates up to 731 days apart. Ticket statistics allow 1,000 groups per breakdown and 2,000 ticket rows or 8 MiB per CSV. Larger reports return HTTP 413. Narrow the date range or add filters to get a complete result. See [inventory reporting](docs/inventory.md) for depreciation export limits and historical calculations.
+
 See the [route definitions](config/routes.yesodroutes) for methods and the [contributor guide](CONTRIBUTING.md) for local checks, CI, accessibility testing and isolated database tests.
