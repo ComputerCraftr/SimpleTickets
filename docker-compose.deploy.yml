@@ -10,6 +10,7 @@ x-client: &client
   volumes:
     - ./config/postgres:/release/config/postgres:ro
     - ./sql/migrations:/release/sql/migrations:ro
+    - ./sql/membership_rules.sql:/release/sql/membership_rules.sql:ro
 
 x-connection: &connection
   PGHOST: db

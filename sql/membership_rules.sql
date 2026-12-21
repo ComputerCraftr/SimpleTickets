@@ -63,8 +63,8 @@ begin
         occurred := new.recorded;
     end if;
     if evidence is not null and tg_op = 'INSERT' then
-        select * into selected from membership where id=evidence;
-        if not found or selected.user_id <> actor_id or occurred < selected.granted_at or (selected.revoked_at is not null and occurred >= selected.revoked_at) then
+        select * into selected from membership where id=evidence for share;
+        if not found or selected.user_id is distinct from actor_id or occurred < selected.granted_at or (selected.revoked_at is not null and occurred >= selected.revoked_at) then
             raise exception 'membership does not authorize the action at its recorded time';
         end if;
     end if;

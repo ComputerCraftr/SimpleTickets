@@ -234,6 +234,34 @@ def main() -> None:
             app=True,
             database=upgrade,
         )
+        query(
+            "insert into ticket_thread(ticket_id,body,created_by_user_id,author_membership) select 1,'attributed',1,id from current_membership where user_id=1 and role_id=2",
+            app=True,
+            database=upgrade,
+        )
+        query(
+            "update ticket_thread set author_membership=null where body='attributed'",
+            app=True,
+            database=upgrade,
+            failure="ticket attribution is immutable",
+        )
+        query(
+            "update ticket_thread set author_role=null where body='historic'",
+            app=True,
+            database=upgrade,
+            failure="ticket attribution is immutable",
+        )
+        query(
+            "insert into ticket_thread(ticket_id,body,created_by_user_id,author_membership) select 1,'invalid',null,id from current_membership where user_id=1 and role_id=2",
+            app=True,
+            database=upgrade,
+            failure="membership does not authorize",
+        )
+        plan = query(
+            "set enable_seqscan=off; explain select * from current_membership where user_id=1 and revoked_at is null",
+            database=upgrade,
+        )
+        assert "membership_current_user_idx" in plan, plan
         # The legacy URL was discarded and no avatar was activated during upgrade.
         assert query("SELECT count(*) FROM avatar", app=True, database=upgrade) == "0"
         query(
