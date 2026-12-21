@@ -88,6 +88,13 @@ spec = do
             statusIs 400
             aid <- fmap (maybe (error "missing asset") entityKey) $ runDB $ getBy (UniqueAssetTag cid "T1")
             let change action extra = send "PATCH" (ApiAssetR aid) (object (("action" .= (action :: Text)) : extra))
+            change "assign" ["user" .= (999999 :: Int)]
+            statusIs 400
+            change "transfer" ["site" .= (999999 :: Int), "user" .= (Nothing :: Maybe UserId)]
+            statusIs 400
+            unchanged <- runDB $ getJust aid
+            history <- runDB $ count [AssetEventAssetId ==. aid]
+            liftIO $ (assetHolder unchanged, assetSite unchanged, history) `shouldBe` (Nothing, sid, 1)
             change "value" ["amount" .= (365000 :: Int), "date" .= fromGregorian 2025 1 1]
             statusIs 200
             change "damage" ["note" .= ("Dent" :: Text)]

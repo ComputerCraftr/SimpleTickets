@@ -26,11 +26,13 @@ import Auth.Password (hashPasswordText, passwordLengthError)
 import qualified Auth.Permissions as Perm
 import Auth.RBAC
 import Data.Aeson (withObject, (.!=), (.:!), (.:?))
+import qualified Data.Aeson.KeyMap as KeyMap
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Database.Defaults as Defaults
-import Database.Persist.Sql (fromSqlKey, rawExecute, toSqlKey)
+import Database.Persist.Sql (fromSqlKey, rawExecute, rawSql, toSqlKey)
+import Handler.Api.Choices
 import Import
 
 data AddressInput = AddressInput
@@ -165,7 +167,7 @@ instance FromJSON CreateUserReq where
             .:? "jobTitle"
             <*> o
             .:? "phone"
-            <*> (o .: "roleIds" <|> ((: []) <$> o .: "roleId"))
+            <*> (if KeyMap.member "roleIds" o then o .: "roleIds" else (: []) <$> o .: "roleId")
             <*> o
             .:? "companyId"
             <*> o
@@ -203,7 +205,7 @@ instance FromJSON UpdateUserReq where
             .:? "jobTitle"
             <*> o
             .:? "phone"
-            <*> ((Just <$> o .: "roleIds") <|> (fmap (: []) <$> o .:? "roleId"))
+            <*> (if KeyMap.member "roleIds" o then Just <$> o .: "roleIds" else fmap (: []) <$> o .:? "roleId")
             <*> o
             .:! "companyId"
             <*> o
@@ -265,7 +267,7 @@ postApiAdminSiteLocationsR = do
             Just _ -> return $ Left (status409, "Site location code already exists." :: Text)
             Nothing -> do
                 let compKey = toSqlKey (csrCompanyId req) :: CompanyId
-                mComp <- get compKey
+                mComp <- lockedCompany compKey
                 case mComp of
                     Nothing -> return $ Left (status400, "Referenced company does not exist.")
                     Just _ -> do
@@ -298,7 +300,15 @@ patchApiAdminSiteLocationR sid = do
 
     res <- runDB $ do
         rawExecute "LOCK TABLE site_location IN SHARE ROW EXCLUSIVE MODE" []
-        mSite <- get sid
+        forM_ (usrCompanyId req) $ \cid -> do
+            company <- lockedCompany (toSqlKey cid)
+            when (isNothing company) $ lift $ invalidArgs ["Select an existing company"]
+        mSite <-
+            fmap entityVal
+                . headMay
+                <$> ( rawSql "select ?? from site_location where id=? for update" [toPersistValue sid] ::
+                        DB [Entity SiteLocation]
+                    )
         assigned <- exists [AssetSite ==. sid]
         moving <- exists [AssetTransferDestination ==. sid]
         historical <- exists [AssetEventSite ==. sid]
@@ -414,27 +424,22 @@ postApiAdminUsersR = do
         $ sendStatusJSON status400
         $ object ["errors" .= errs]
 
-    validRefs <-
-        runDB
-            $ validateUserReferences (curCompanyId req) (curSiteLocationIds req) (curPrimarySiteLocationId req)
-    unless validRefs
-        $ sendStatusJSON status400
-        $ object
-            [ "errors"
-                .= (["Select an existing company and active sites, with a primary site in the selection."] :: [Text])
-            ]
-
     now <- liftIO getCurrentTime
     passHash <- hashPasswordText passRaw
 
     res <- runDB $ do
+        valid <-
+            validateUserReferences (curCompanyId req) (curSiteLocationIds req) (curPrimarySiteLocationId req)
+        unless valid
+            $ lift
+            $ invalidArgs ["Select an existing company and active sites, with a primary site in the selection."]
         mDup <- getBy (UniqueUserEmail emailClean)
         case mDup of
             Just _ -> return $ Left (status409, "An account with that email already exists." :: Text)
             Nothing -> do
                 mRole <- grantable ctx (curRoleIds req)
                 case mRole of
-                    Nothing -> return $ Left (status400, "Selected role does not exist.")
+                    Nothing -> return $ Left (status400, "Select roles you can grant.")
                     Just _ -> do
                         uid <-
                             insertAccount
@@ -475,30 +480,6 @@ patchApiAdminUserR targetUid = do
         $ object
             ["errors" .= (["You cannot deactivate your own account."] :: [Text])]
 
-    validRefs <- runDB $ do
-        existing <- get targetUid
-        links <- selectList [UserSiteLocationUserId ==. targetUid] []
-        let company = case uurCompanyId req of
-                Just requested -> requested
-                Nothing -> fromSqlKey <$> (existing >>= userCompanyId)
-            sites =
-                fromMaybe
-                    (map (fromSqlKey . userSiteLocationSiteLocationId . entityVal) links)
-                    (uurSiteLocationIds req)
-        roleExists <- case uurRoleIds req of
-            Nothing -> return True
-            Just ids -> isJust <$> grantable ctx ids
-        ok <- validateUserReferences company sites (uurPrimarySiteLocationId req)
-        return $ roleExists && ok
-    unless validRefs
-        $ sendStatusJSON status400
-        $ object
-            [ "errors"
-                .= ( ["Select an existing role and company and active sites, with a primary site in the selection."] ::
-                        [Text]
-                   )
-            ]
-
     mPassHash <- case nonEmptyTrim (uurPassword req) of
         Nothing -> return Nothing
         Just p -> do
@@ -511,7 +492,28 @@ patchApiAdminUserR targetUid = do
     res <- runDB $ do
         rawExecute "LOCK TABLE membership IN SHARE ROW EXCLUSIVE MODE" []
         rawExecute "LOCK TABLE \"user\" IN SHARE ROW EXCLUSIVE MODE" []
-        mExisting <- get targetUid
+        mExisting <-
+            fmap entityVal
+                . headMay
+                <$> ( rawSql "select ?? from \"user\" where id=? for update" [toPersistValue targetUid] ::
+                        DB [Entity User]
+                    )
+        siteLinks <- selectList [UserSiteLocationUserId ==. targetUid] []
+        let company = case uurCompanyId req of
+                Just requested -> requested
+                Nothing -> fromSqlKey <$> (mExisting >>= userCompanyId)
+            sites =
+                fromMaybe
+                    (map (fromSqlKey . userSiteLocationSiteLocationId . entityVal) siteLinks)
+                    (uurSiteLocationIds req)
+        roleExists <- case uurRoleIds req of
+            Nothing -> return True
+            Just ids -> isJust <$> grantable ctx ids
+        ok <- validateUserReferences company sites (uurPrimarySiteLocationId req)
+        unless (roleExists && ok)
+            $ lift
+            $ invalidArgs
+                ["Select existing roles, a valid company and active sites with a primary site in the selection."]
         forM_ (uurCompanyId req) $ \cid -> when ((mExisting >>= userCompanyId) /= fmap toSqlKey cid) $ do
             assigned <- exists [AssetHolder ==. Just targetUid]
             moving <- exists [AssetTransferHolder ==. Just targetUid]
@@ -647,6 +649,9 @@ patchApiAdminRolePermissionsR rid = do
                     then return $ Left (status400, "Admin role must retain " <> Perm.manageAccounts <> " permission.")
                     else do
                         permEnts <- selectList [PermissionCode <-. urpPermissionCodes req] []
+                        when (length permEnts /= length (ordNub (urpPermissionCodes req)))
+                            $ lift
+                            $ invalidArgs ["Select existing permissions"]
                         forM_ (urpScope req) $ \scope -> void $ upsert (InventoryScope rid scope) [InventoryScopeScope =. scope]
                         deleteWhere [RolePermissionRoleId ==. rid]
                         forM_ permEnts $ \(Entity pid _) ->
@@ -778,8 +783,8 @@ validateUserReferences :: Maybe Int64 -> [Int64] -> Maybe Int64 -> DB Bool
 validateUserReferences mCompany sites primary = do
     companyValid <- case mCompany of
         Nothing -> return True
-        Just cid -> isJust <$> get (toSqlKey cid :: CompanyId)
-    siteRecords <- mapM (get . (toSqlKey :: Int64 -> SiteLocationId)) (ordNub sites)
+        Just cid -> isJust <$> lockedCompany (toSqlKey cid)
+    siteRecords <- mapM (lockedSite . toSqlKey) (sort $ ordNub sites)
     let sitesValid = all (maybe False siteLocationIsActive) siteRecords
         primaryValid = maybe True (`elem` sites) primary
     return $ companyValid && sitesValid && primaryValid
@@ -793,10 +798,7 @@ replaceUserSites uid rawIds mPrimary = do
             _ -> headMay uniqueIds
     forM_ uniqueIds $ \sid -> do
         let key = toSqlKey sid :: SiteLocationId
-        mExists <- get key
-        when (isJust mExists)
-            $ void
-            $ insertBy (UserSiteLocation uid key (resolvedPrimary == Just sid))
+        insert_ (UserSiteLocation uid key (resolvedPrimary == Just sid))
 
 loadSiteLocations :: Bool -> DB [Value]
 loadSiteLocations onlyActive = do

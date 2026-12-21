@@ -16,6 +16,7 @@ import Data.Aeson (withObject, (.:?))
 import qualified Data.Text as T
 import qualified Database.Defaults as Defaults
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
+import Handler.Api.Choices
 import Import
 
 data SignupReq = SignupReq
@@ -84,35 +85,28 @@ postApiAuthSignupR = do
         $ sendStatusJSON status400
         $ object ["errors" .= validationErrors]
 
-    relationshipError <- runDB $ do
-        site <- case srSiteLocationId req of
-            Nothing -> return Nothing
-            Just sid -> get (toSqlKey sid :: SiteLocationId)
-        company <- case srCompanyId req of
-            Nothing -> return Nothing
-            Just cid -> get (toSqlKey cid :: CompanyId)
-        let invalidSite = isJust (srSiteLocationId req) && maybe True (not . siteLocationIsActive) site
-            invalidCompany = isJust (srCompanyId req) && isNothing company
-            wrongCompany = case (site, srCompanyId req) of
-                (Just loc, Just cid) -> siteLocationCompanyId loc /= toSqlKey cid
-                _ -> False
-            wrongName = case (srCompanyId req, nonEmptyTrim (srCompanyName req)) of
-                (Just _, Just name) -> maybe True ((/= name) . companyName) company
-                _ -> False
-        namedMismatch <- case (site, nonEmptyTrim (srCompanyName req)) of
-            (Just loc, Just name) -> do
-                siteCompany <- get (siteLocationCompanyId loc)
-                return $ maybe True ((/= name) . companyName) siteCompany
-            _ -> return False
-        return (invalidSite || invalidCompany || wrongCompany || wrongName || namedMismatch)
-    when relationshipError
-        $ sendStatusJSON status400
-        $ object ["errors" .= (["Select an active site belonging to the selected company."] :: [Text])]
-
     now <- liftIO getCurrentTime
     passHash <- hashPasswordText passRaw
 
     createRes <- runDB $ do
+        mSite <- case srSiteLocationId req of
+            Nothing -> pure Nothing
+            Just raw -> do
+                let key = toSqlKey raw
+                loc <- lockedSite key
+                case loc of
+                    Just site | siteLocationIsActive site -> pure $ Just (Entity key site)
+                    _ -> lift $ invalidArgs ["Choose an active site"]
+        let siteCompany = siteLocationCompanyId . entityVal <$> mSite
+            requested = toSqlKey <$> srCompanyId req
+        forM_ (requested <|> siteCompany) $ \cid -> do
+            company <- lockedCompany cid
+            let matchingName = case nonEmptyTrim (srCompanyName req) of
+                    Nothing -> True
+                    Just name -> (companyName <$> company) == Just name
+            unless (isJust company && all (== cid) siteCompany && matchingName)
+                $ lift
+                $ invalidArgs ["Choose a site belonging to the selected company"]
         mExisting <- getBy (UniqueUserEmail emailClean)
         case mExisting of
             Just _ -> return $ Left ("An account with this email address already exists." :: Text)
@@ -121,12 +115,6 @@ postApiAuthSignupR = do
                 case mCustRole of
                     Nothing -> return $ Left "Customer role is not configured."
                     Just (Entity custRoleId _) -> do
-                        mSite <- case srSiteLocationId req of
-                            Nothing -> return Nothing
-                            Just sid -> do
-                                let key = toSqlKey sid :: SiteLocationId
-                                fmap (Entity key) <$> get key
-
                         resolvedCompanyId <- resolveSignupCompany req mSite now
 
                         uid <-
@@ -228,9 +216,7 @@ postApiAuthImpersonateStopR = do
 resolveSignupCompany :: SignupReq -> Maybe (Entity SiteLocation) -> UTCTime -> DB (Maybe CompanyId)
 resolveSignupCompany req mSite now =
     case srCompanyId req of
-        Just cid -> do
-            mComp <- get (toSqlKey cid :: CompanyId)
-            return $ fmap (const (toSqlKey cid)) mComp
+        Just cid -> pure (Just $ toSqlKey cid)
         Nothing -> case nonEmptyTrim (srCompanyName req) of
             Just cname -> do
                 mExisting <- getBy (UniqueCompanyName cname)

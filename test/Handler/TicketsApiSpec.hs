@@ -139,6 +139,18 @@ spec = withApp $ do
             send "POST" ApiTicketsR
                 $ object ["subject" .= ("Bad reference" :: Text), "priorityId" .= (999999 :: Int)]
             statusIs 400
+            send "POST" ApiTicketsR
+                $ object ["subject" .= ("Wrong role" :: Text), "customerEmail" .= adminEmail]
+            statusIs 400
+            (sid, other) <- runDB $ do
+                Just (Entity sid site) <- getBy (UniqueSiteLocationCode "HQ")
+                company <- getJust (siteLocationCompanyId site)
+                other <- insert company{companyName = "Second company"}
+                pure (sid, other)
+            send "POST" ApiTicketsR
+                $ object
+                    ["subject" .= ("Wrong site" :: Text), "siteLocationId" .= sid, "companyId" .= other]
+            statusIs 400
             countAfterBad <- runDB $ count ([] :: [Filter Ticket])
             liftIO $ countAfterBad `shouldBe` 0
             send "POST" ApiTicketsR $ object ["subject" .= ("Valid reference" :: Text)]

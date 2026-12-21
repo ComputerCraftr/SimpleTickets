@@ -15,6 +15,7 @@ import qualified Data.Text as T
 import Data.Time (addDays)
 import Database.Depreciation
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
+import Handler.Api.Choices
 import Import
 import qualified Prelude as P
 
@@ -62,23 +63,28 @@ label o k = do
     ensure (not (T.null t) && T.length t <= 1000) "Enter a nonempty value up to 1000 characters"
     pure t
 
-validateAssignment :: CompanyId -> SiteLocationId -> Maybe UserId -> InventoryDB ()
-validateAssignment c s u = do
-    void
-        ( rawSql "SELECT id FROM site_location WHERE id=? FOR SHARE" [toPersistValue s] ::
+assignmentSite :: SiteLocationId -> InventoryDB SiteLocation
+assignmentSite sid = do
+    selected <- lockedSite sid
+    case selected of
+        Just site | siteLocationIsActive site -> pure site
+        _ -> lift $ invalidArgs ["Choose an active site"]
+
+validateHolder :: CompanyId -> Maybe UserId -> InventoryDB ()
+validateHolder c holder = forM_ holder $ \uid -> do
+    rows <-
+        rawSql
+            "select id from \"user\" where id=? and company_id=? and is_active for share"
+            [toPersistValue uid, toPersistValue c] ::
             InventoryDB [Single Int64]
-        )
-    site <- getJust s
-    ensure
-        (siteLocationIsActive site && siteLocationCompanyId site == c)
-        "Choose an active site in this company"
-    forM_ u $ \uid -> do
-        void
-            ( rawSql "SELECT id FROM \"user\" WHERE id=? FOR SHARE" [toPersistValue uid] ::
-                InventoryDB [Single Int64]
-            )
-        user <- getJust uid
-        ensure (userCompanyId user == Just c) "Choose a user in this company"
+    ensure (not $ null rows) "Choose an active user in this company"
+
+validateAssignment :: CompanyId -> SiteLocationId -> Maybe UserId -> InventoryDB SiteLocation
+validateAssignment c sid holder = do
+    site <- assignmentSite sid
+    ensure (siteLocationCompanyId site == c) "Choose a site in this company"
+    validateHolder c holder
+    pure site
 
 events :: AssetId -> InventoryDB [AssetEvent]
 events aid = map entityVal <$> selectList [AssetEventAssetId ==. aid] [Asc AssetEventId]
@@ -198,7 +204,7 @@ getApiInventoryR = do
                             sites
                         then
                             findIds
-                                "select id from \"user\" where company_id=? and (first_name || ' ' || last_name || ' ' || email) ilike ? order by last_name,first_name,id limit 50"
+                                "select id from \"user\" where company_id=? and is_active and (first_name || ' ' || last_name || ' ' || email) ilike ? order by last_name,first_name,id limit 50"
                                 [toPersistValue c, patternFor userSearch]
                         else pure []
                 users <- orderedEntities userIds <$> selectList [UserId <-. map toSqlKey userIds] []
@@ -421,13 +427,13 @@ postApiAssetsR = do
     runDB $ do
         can <- access ctx
         sid <- field o "site"
-        c <- siteLocationCompanyId <$> getJust sid
+        c <- siteLocationCompanyId <$> assignmentSite sid
         checkAccess (can "register" c (Just sid) Nothing)
         uid <- optionalField o "user"
         when (isJust uid) $ checkAccess (can "assign" c (Just sid) Nothing)
-        validateAssignment c sid uid
+        validateHolder c uid
         cid <- field o "category"
-        cat <- getJust cid
+        cat <- get cid >>= maybe (lift $ invalidArgs ["Choose an existing category"]) pure
         ensure (assetCategoryCompanyId cat == c) "Category belongs to another company"
         tag <- label o "tag"
         name <- label o "name"
@@ -463,7 +469,6 @@ patchApiAssetR aid = do
             today = utctDay now
             record = event ctx now ent action
             move sid uid = do
-                validateAssignment c sid uid
                 update aid [AssetSite =. sid, AssetHolder =. uid]
                 insert_
                     (record ("From site " <> tshow (fromSqlKey $ assetSite a)))
@@ -482,7 +487,7 @@ patchApiAssetR aid = do
             "assign" -> do
                 ensure (isNothing transfer) "Finish the pending transfer first"
                 uid <- field o "user"
-                validateAssignment c (assetSite a) uid
+                void $ validateAssignment c (assetSite a) uid
                 update aid [AssetHolder =. uid]
                 insert_ (record ""){assetEventHolder = uid}
             "transfer" -> do
@@ -491,13 +496,12 @@ patchApiAssetR aid = do
                 ensure
                     (isNothing transfer && sid /= assetSite a)
                     "Choose a new destination with no transfer pending"
-                validateAssignment c sid uid
+                destination <- validateAssignment c sid uid
                 let t = AssetTransfer aid sid uid
                 if receiving can a t
                     then move sid uid
                     else do
                         insert_ t
-                        destination <- getJust sid
                         insert_ (record $ "Requested transfer to " <> siteLocationName destination)
             "accept" -> case transfer of
                 Nothing -> ensure False "No pending transfer"
@@ -505,6 +509,7 @@ patchApiAssetR aid = do
                     checkAccess (receiving can a t)
                     expected <- field o "destination"
                     ensure (expected == assetTransferDestination t) "Destination changed"
+                    void $ validateAssignment c expected (assetTransferHolder t)
                     move expected (assetTransferHolder t)
                     delete tid
             _ -> do
@@ -583,6 +588,8 @@ postApiInventoryR = do
     runDB $ do
         can <- access ctx
         c <- field o "company"
+        company <- lockedCompany c
+        ensure (isJust company) "Choose an existing company"
         action <- label o "action"
         let ok p = can p c Nothing Nothing
             done = pure $ object ["saved" .= True]
@@ -605,7 +612,7 @@ postApiInventoryR = do
             _ -> do
                 checkAccess (ok "settings")
                 cid <- field o "category"
-                cat <- getJust cid
+                cat <- get cid >>= maybe (lift $ invalidArgs ["Choose an existing category"]) pure
                 ensure (assetCategoryCompanyId cat == c) "Wrong company"
                 l <- field o "life"
                 r <- field o "residual"

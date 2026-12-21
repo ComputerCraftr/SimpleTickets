@@ -21,6 +21,7 @@ import qualified Data.Time.Format as TimeFmt
 import qualified Database.Defaults as Defaults
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Handler.Api.Admin (formatAddressSummary)
+import Handler.Api.Choices (lockedSite)
 import Handler.Api.Types
 import Import
 
@@ -36,18 +37,28 @@ validateReference table (Just key) = do
         $ sendStatusJSON status400
         $ object ["errors" .= (["The selected reference no longer exists."] :: [Text])]
 
+validateMember :: [Text] -> Text -> UserId -> ReaderT SqlBackend Handler ()
+validateMember allowed message uid = do
+    codes <-
+        rawSql
+            "select r.code from \"user\" u join membership m on m.user_id=u.id join role r on r.id=m.role_id where u.id=? and u.is_active for share of u,m,r"
+            [toPersistValue uid] ::
+            DB [Single Text]
+    unless (any (\(Single code) -> code `elem` allowed) codes) $ lift $ invalidArgs [message]
+
 validateStaff :: Maybe Int64 -> ReaderT SqlBackend Handler ()
-validateStaff Nothing = pure ()
-validateStaff (Just key) = do
-    let uid = toSqlKey key :: UserId
-    validateReference "\"user\"" (Just key)
-    user <- get uid
-    roles <- loadRoles uid
+validateStaff = mapM_ (validateMember Defaults.staffRoleCodes "Choose an active staff assignee" . toSqlKey)
+
+validateCustomer :: UserId -> ReaderT SqlBackend Handler ()
+validateCustomer = validateMember [Defaults.customerRoleCode] "Choose an active customer"
+
+validateSite :: Maybe Int64 -> Int64 -> ReaderT SqlBackend Handler ()
+validateSite company sid = do
+    site <- lockedSite (toSqlKey sid)
     unless
-        (maybe False userIsActive user && any ((`elem` Defaults.staffRoleCodes) . roleCode . entityVal) roles)
+        (any (\s -> siteLocationIsActive s && all ((== siteLocationCompanyId s) . toSqlKey) company) site)
         $ lift
-        $ sendStatusJSON status400
-        $ object ["errors" .= (["The selected assignee is not an active staff user."] :: [Text])]
+        $ invalidArgs ["Choose an active site belonging to the selected company"]
 
 defaultPageSize, maximumPageSize :: Int
 defaultPageSize = 20
@@ -159,25 +170,11 @@ postApiTicketsR = do
             , ("ticket_type", ctrTypeId req)
             , ("ticket_source", ctrSourceId req)
             , ("inbox", ctrInboxId req)
-            , ("site_location", ctrSiteLocationId req)
             , ("company", ctrCompanyId req)
             ]
         validateStaff (if canManage then ctrAssignedToId req else Nothing)
-        forM_ (ctrSiteLocationId req) $ \sid -> do
-            site <- get (toSqlKey sid :: SiteLocationId)
-            when (maybe True (not . siteLocationIsActive) site)
-                $ lift
-                $ sendStatusJSON status400
-                $ object ["errors" .= (["The selected site is inactive."] :: [Text])]
-        when canManage $ forM_ (ctrRequesterId req) $ \rid -> do
-            validateReference "\"user\"" (Just rid)
-            user <- get (toSqlKey rid :: UserId)
-            roles <- loadRoles (toSqlKey rid)
-            unless
-                (maybe False userIsActive user && any ((== Defaults.customerRoleCode) . roleCode . entityVal) roles)
-                $ lift
-                $ sendStatusJSON status400
-                $ object ["errors" .= (["The selected requester is not an active customer."] :: [Text])]
+        mapM_ (validateSite (ctrCompanyId req)) (ctrSiteLocationId req)
+        when canManage $ mapM_ (validateCustomer . toSqlKey) (ctrRequesterId req)
         resolvedRequesterId <-
             if not canManage
                 then return (Just effectiveUid)
@@ -191,7 +188,7 @@ postApiTicketsR = do
                                 Just em -> do
                                     mExisting <- getBy (UniqueUserEmail em)
                                     case mExisting of
-                                        Just (Entity uid _) -> return (Just uid)
+                                        Just (Entity uid _) -> validateCustomer uid >> return (Just uid)
                                         Nothing -> do
                                             mCustRole <- getBy (UniqueRoleCode Defaults.customerRoleCode)
                                             case mCustRole of
@@ -230,8 +227,13 @@ postApiTicketsR = do
                     case fmap (userSiteLocationSiteLocationId . entityVal) mLink of
                         Nothing -> return Nothing
                         Just sid -> do
-                            site <- get sid
-                            return $ if maybe False siteLocationIsActive site then Just sid else Nothing
+                            site <- lockedSite sid
+                            return
+                                $ if any
+                                    (\s -> siteLocationIsActive s && all ((== siteLocationCompanyId s) . toSqlKey) (ctrCompanyId req))
+                                    site
+                                    then Just sid
+                                    else Nothing
 
         resolvedStatusId <- case (if canManage then ctrStatusId req else Nothing) of
             Just sid -> return $ Just (toSqlKey sid)
@@ -341,15 +343,9 @@ patchApiTicketR ticketId = do
             , ("ticket_type", utrTypeId req)
             , ("ticket_source", utrSourceId req)
             , ("inbox", utrInboxId req)
-            , ("site_location", join $ utrSiteLocationId req)
             ]
         validateStaff (join $ utrAssignedToId req)
-        forM_ (join $ utrSiteLocationId req) $ \sid -> do
-            site <- get (toSqlKey sid :: SiteLocationId)
-            when (maybe True (not . siteLocationIsActive) site)
-                $ lift
-                $ sendStatusJSON status400
-                $ object ["errors" .= (["The selected site is inactive."] :: [Text])]
+        mapM_ (validateSite Nothing) (join $ utrSiteLocationId req)
         mExisting <- get ticketId
         case mExisting of
             Nothing -> return Nothing
