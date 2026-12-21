@@ -224,7 +224,7 @@ describe("TicketsView.vue", () => {
             .trigger("click");
         expect(wrapper.get("#createSite").text()).toContain("Branch");
         expect(wrapper.find("#createCustomerFirst").exists()).toBe(false);
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
         wrapper.unmount();
     });
 
@@ -235,7 +235,7 @@ describe("TicketsView.vue", () => {
             global: { plugins: [router] },
         });
         await flushPromises();
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
         wrapper.unmount();
 
         document.documentElement.classList.add("dark");
@@ -244,7 +244,7 @@ describe("TicketsView.vue", () => {
             global: { plugins: [router] },
         });
         await flushPromises();
-        expect(await axe(darkWrapper.element)).toHaveNoViolations();
+        expect(await axe(darkWrapper.element as Element)).toHaveNoViolations();
         darkWrapper.unmount();
     });
 
@@ -267,7 +267,7 @@ describe("TicketsView.vue", () => {
         expect(wrapper.text()).toContain("#102");
         expect(wrapper.text()).toContain("North · Branch");
         expect(wrapper.text()).toContain("#101");
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
 
         const ticketButtons = wrapper.findAll("#ticketList button");
         await ticketButtons[1]!.trigger("click");
@@ -277,7 +277,7 @@ describe("TicketsView.vue", () => {
         expect(wrapper.text()).toContain("Internal note");
         expect(wrapper.html()).not.toContain("<script");
         expect(wrapper.text()).not.toContain("Closed automatically");
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
 
         const toggleBtn = wrapper
             .findAll("button")

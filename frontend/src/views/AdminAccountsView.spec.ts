@@ -4,7 +4,9 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { axe } from "vitest-axe";
 import AdminAccountsView from "./AdminAccountsView.vue";
 
-const requestJson = vi.hoisted(() => vi.fn());
+const requestJson = vi.hoisted(() =>
+    vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
+);
 vi.mock("../services/api", () => ({ requestJson }));
 vi.mock("../composables/useAuth", () => ({
     useAuth: () => ({
@@ -22,7 +24,7 @@ describe("AdminAccountsView", () => {
         );
         const wrapper = mount(AdminAccountsView, { attachTo: document.body });
         await flushPromises();
-        expect(requestJson).toHaveBeenCalledWith("/api/admin/users");
+        expect(requestJson.mock.calls.some(([url]) => url === "/api/admin/users")).toBe(true);
         const urls = requestJson.mock.calls.map(([url]) => url);
         expect(urls.filter((url) => url === "/api/companies")).toHaveLength(1);
         expect(urls.filter((url) => url.endsWith("/site-locations"))).toEqual([
@@ -34,7 +36,7 @@ describe("AdminAccountsView", () => {
             for (const tab of wrapper.findAll('[role="tab"]')) {
                 await tab.trigger("click");
                 expect(tab.attributes("aria-selected")).toBe("true");
-                expect(await axe(wrapper.element)).toHaveNoViolations();
+                expect(await axe(wrapper.element as Element)).toHaveNoViolations();
             }
         }
         wrapper.unmount();

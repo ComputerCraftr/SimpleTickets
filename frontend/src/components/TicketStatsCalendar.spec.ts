@@ -49,7 +49,7 @@ describe("TicketStatsCalendar.vue", () => {
                 dailyStats: sampleStats,
             },
         });
-        expect(await axe(lightWrapper.element)).toHaveNoViolations();
+        expect(await axe(lightWrapper.element as Element)).toHaveNoViolations();
         lightWrapper.unmount();
 
         document.documentElement.classList.add("dark");
@@ -62,7 +62,7 @@ describe("TicketStatsCalendar.vue", () => {
                 dailyStats: sampleStats,
             },
         });
-        expect(await axe(darkWrapper.element)).toHaveNoViolations();
+        expect(await axe(darkWrapper.element as Element)).toHaveNoViolations();
         darkWrapper.unmount();
     });
 

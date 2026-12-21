@@ -134,7 +134,7 @@ describe("CalendarStatsView.vue", () => {
 
         expect(wrapper.text()).toContain("Ticket Statistics Calendar");
         expect(wrapper.text()).toContain("2026-09-10 (3)");
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
 
         expect(wrapper.findAll("caption").map((c) => c.text())).toEqual([
             "By Site Location",
@@ -164,7 +164,7 @@ describe("CalendarStatsView.vue", () => {
         expect(wrapper.text()).toContain("VPN disconnect");
 
         document.documentElement.classList.add("dark");
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
 
         wrapper.unmount();
     });

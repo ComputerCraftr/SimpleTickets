@@ -40,14 +40,14 @@ describe("App.vue", () => {
         expect(document.head.querySelector('meta[name="darkreader-lock"]')).not.toBeNull();
         expect(document.documentElement.getAttribute("data-theme")).toBe("light");
         expect(document.documentElement.style.colorScheme).toBe("light");
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
 
         const select = wrapper.get('select[data-theme-toggle="true"]');
         expect((select.element as HTMLSelectElement).value).toBe("system");
         await select.setValue("dark");
         expect(document.documentElement.classList.contains("dark")).toBe(true);
         expect(localStorage.getItem("simple-tickets-theme")).toBe("dark");
-        expect(await axe(wrapper.element)).toHaveNoViolations();
+        expect(await axe(wrapper.element as Element)).toHaveNoViolations();
         await select.setValue("system");
         expect(localStorage.getItem("simple-tickets-theme")).toBeNull();
 
@@ -126,7 +126,7 @@ describe("App.vue", () => {
             await refresh();
         });
         const fetchMock = vi
-            .fn()
+            .fn<(url: string) => Promise<Response>>()
             .mockResolvedValueOnce(Response.json({ authenticated: true }))
             .mockResolvedValueOnce(Response.json({ authenticated: true }));
         vi.stubGlobal("fetch", fetchMock);

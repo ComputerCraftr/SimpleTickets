@@ -10,7 +10,7 @@
         "typecheck": "vue-tsc --noEmit && tsc --allowImportingTsExtensions --ignoreConfig --noEmit --strict --skipLibCheck --module nodenext --target es2023 --types node publish.ts check-browser.ts check-theme.ts compress.ts asset-export.mts",
         "format": "prettier --config ../.prettierrc.json --ignore-path ../.prettierignore --write \"src/**/*.{ts,vue,css}\" \"index.html\" \"*.ts\" \"*.json\"",
         "format:check": "prettier --config ../.prettierrc.json --ignore-path ../.prettierignore --check \"src/**/*.{ts,vue,css}\" \"index.html\" \"*.ts\" \"*.json\"",
-        "test": "vitest run",
+        "test": "vitest run && node --test asset-export.test.mts",
         "test:watch": "vitest",
         "lint": "eslint src *.ts *.mts eslint.config.js --max-warnings 0"
     },

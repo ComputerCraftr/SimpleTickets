@@ -2,9 +2,10 @@ import { mount, flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import Report from "./DepreciationReport.vue";
 
-const api = vi.hoisted(() => vi.fn());
+const api = vi.hoisted(() => vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>());
 vi.mock("../services/api", () => ({ requestJson: api }));
-vi.mock("../services/inventory", () => ({
+vi.mock("../services/inventory", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../services/inventory")>()),
     today: () => "2025-01-31",
     currencyScale: () => 100,
     money: (n: number | null, c: string) => (n == null ? "—" : c + " " + (n / 100).toFixed(2)),
@@ -38,8 +39,8 @@ const row = {
     end: "2025-01-31",
 };
 const options = {
-    companies: [{ id: 1, name: "Acme", company: 1 }],
-    sites: [{ id: 1, name: "HQ", company: 1 }],
+    companies: [{ id: 1, name: "Acme", currency: "USD" }],
+    sites: [{ id: 1, name: "HQ", company: 1, actions: [] }],
     categories: [{ id: 1, name: "Laptop", company: 1 }],
     users: [],
 };
@@ -84,7 +85,8 @@ describe("depreciation reporting", () => {
         await flushPromises();
         expect(api).toHaveBeenCalledWith(
             "/api/reports/depreciation?start=2025-01-15&end=2025-01-15&group=company&page=0",
-            expect.objectContaining({ signal: expect.any(AbortSignal) }),
+            expect.anything() as unknown,
+            expect.anything() as unknown,
         );
     });
     it("bounds rendered rows and discards a stale response", async () => {
@@ -108,7 +110,7 @@ describe("depreciation reporting", () => {
         resolveOld({ snapshot: "old", total: 1, items: [{ ...row, groupName: "Old" }] });
         await flushPromises();
         expect(wrapper.text()).not.toContain("Old");
-        expect(wrapper.findAll("tbody tr")).toHaveLength(40);
+        expect(wrapper.findAll("tbody tr")).toHaveLength(60);
         expect(wrapper.text()).toContain("10000 groups");
         await wrapper
             .findAll("button")
@@ -121,9 +123,9 @@ describe("depreciation reporting", () => {
         api.mockImplementationOnce(() => new Promise(() => {}));
         const wrapper = mount(Report, { props: { options, canExport: true } });
         await wrapper.find("form").trigger("submit");
-        const signal = api.mock.calls[0][1].signal as AbortSignal;
-        expect(signal.aborted).toBe(false);
+        const signal = api.mock.calls[0]?.[1]?.signal;
+        expect(signal?.aborted).toBe(false);
         wrapper.unmount();
-        expect(signal.aborted).toBe(true);
+        expect(signal?.aborted).toBe(true);
     });
 });

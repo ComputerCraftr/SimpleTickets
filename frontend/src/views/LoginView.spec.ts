@@ -23,7 +23,7 @@ describe("LoginView", () => {
         expect(push).not.toHaveBeenCalled();
         for (const dark of [false, true]) {
             document.documentElement.classList.toggle("dark", dark);
-            expect(await axe(wrapper.element)).toHaveNoViolations();
+            expect(await axe(wrapper.element as Element)).toHaveNoViolations();
         }
         wrapper.unmount();
     });
