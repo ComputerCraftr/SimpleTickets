@@ -1,5 +1,6 @@
 """Check certificate setup offline. Never contact a certificate authority."""
 
+import json
 import os
 import subprocess
 import tempfile
@@ -8,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import init_letsencrypt
+from check_deploy import compose_environment
 
 
 class CertificateTests(unittest.TestCase):
@@ -33,8 +35,79 @@ class CertificateTests(unittest.TestCase):
             run.assert_not_called()
             with patch.dict(os.environ, valid | {"CERTBOT_STAGING": "1"}, clear=True):
                 init_letsencrypt.main()
-            run.assert_called_once()
-            self.assertIn("--staging", run.call_args_list[0].args[0])
+            self.assertEqual(run.call_count, 3)
+            start, issue, cleanup = (call.args[0] for call in run.call_args_list)
+            self.assertEqual(start[-2:], ["--wait", "acme-bootstrap"])
+            self.assertIn("--staging", issue)
+            self.assertIn("--webroot", issue)
+            self.assertNotIn("-p", issue)
+            self.assertEqual(cleanup[-3:], ["rm", "-sf", "acme-bootstrap"])
+
+    def test_production_isolation(self) -> None:
+        config = json.loads(
+            subprocess.check_output(
+                [
+                    "docker",
+                    "compose",
+                    "--env-file",
+                    os.devnull,
+                    "-f",
+                    "docker-compose.prod.yml",
+                    "--profile",
+                    "bootstrap",
+                    "config",
+                    "--format",
+                    "json",
+                ],
+                env=compose_environment(),
+            )
+        )
+        services = config["services"]
+        renewal = services["certbot"]
+        self.assertEqual(set(renewal["networks"]), {"acme"})
+        self.assertFalse(renewal.get("ports"))
+        self.assertEqual(config["networks"]["acme"]["driver"], "bridge")
+        self.assertFalse(config["networks"]["acme"].get("internal"))
+        for name, service in services.items():
+            if name != "certbot":
+                self.assertNotIn("acme", service.get("networks", {}))
+        self.assertEqual(
+            {m["target"]: Path(m["source"]).name for m in renewal["volumes"]},
+            {
+                "/var/www/certbot": "certbot_www",
+                "/etc/letsencrypt": "certbot_conf",
+                "/staged/public": "nginx_tls_public",
+                "/stage-certificates.sh": "stage-certificates.sh",
+                "/renew-certificates.sh": "renew-certificates.sh",
+            },
+        )
+        edge_volumes = {m["source"] for m in services["nginx"]["volumes"]}
+        renewal_volumes = {m["source"] for m in renewal["volumes"]}
+        self.assertEqual(
+            edge_volumes & renewal_volumes, {"certbot_www", "nginx_tls_public"}
+        )
+        self.assertTrue(all(m["read_only"] for m in services["nginx"]["volumes"]))
+        self.assertEqual(services["web"]["environment"]["YESOD_HOST"], "127.0.0.1")
+        self.assertEqual(services["upstream-tls"]["network_mode"], "service:web")
+        for role, consumer in [("proxy", "nginx"), ("sidecar", "upstream-tls")]:
+            job = services["stage-" + role]
+            self.assertEqual(job["network_mode"], "none")
+            self.assertTrue(job["read_only"])
+            mounts = {m["target"]: m for m in job["volumes"]}
+            self.assertEqual(
+                set(mounts), {"/input", "/staged/identity", "/stage-certificates.sh"}
+            )
+            self.assertTrue(mounts["/input"]["read_only"])
+            self.assertEqual(Path(mounts["/input"]["source"]).name, role)
+            volume = "nginx_tls_" + role
+            self.assertEqual(mounts["/staged/identity"]["source"], volume)
+            access = {
+                name: mount.get("read_only", False)
+                for name, service in services.items()
+                for mount in service.get("volumes", [])
+                if mount["source"] == volume
+            }
+            self.assertEqual(access, {"stage-" + role: False, consumer: True})
 
     def test_private_identities(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

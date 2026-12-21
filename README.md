@@ -44,7 +44,7 @@ Both web images run as `www-data` (UID and GID 33). Root owns the executable. NG
 
 Compose makes the web filesystem read-only, drops capabilities and prevents privilege escalation. Each environment has a separate private volume for the session key under `/var/lib/simpletickets`. Keep that volume across replacements. Losing the key invalidates existing sessions. The previous checkout key is never copied into an image.
 
-NGINX runs as UID 101 with a private temporary directory. The host ports map to internal ports 8080 and 8443. Certbot retains the privileges needed to manage the certificate store and stage restricted copies for the proxy and sidecar. The web application receives no certificate volumes.
+NGINX runs as UID 101 with a private temporary directory. The host ports map to internal ports 8080 and 8443. Certbot uses a dedicated outbound network and publishes no ports. It shares only the HTTP-01 webroot and the public TLS staging volume with the edge proxy. Two offline jobs stage the private client and server identities separately. The web application receives no certificate volumes.
 
 ## Use the application
 
@@ -61,7 +61,7 @@ The backend checks permissions on each request. Impersonation cannot grant permi
 
 Production requires TLS 1.3 clients. The same minimum applies to the private mTLS connection. The HTTP request body limit is 2 MiB.
 
-Install Python 3.11 or newer and OpenSSL on the host for certificate setup. Use a separate host or Compose project for production. Point the public DNS name to the host. Make TCP ports 80 and 443 reachable and allow UDP 443 for HTTP/3. The standalone HTTP-01 listener needs port 80 free during bootstrap. Review the [CIS NGINX v3.1.0 checklist](docs/CIS.md) and the deployment-specific items before accepting traffic.
+Install Python 3.11 or newer and OpenSSL on the host for certificate setup. Use a separate host or Compose project for production. Point the public DNS name to the host. Make TCP ports 80 and 443 reachable and allow UDP 443 for HTTP/3. A temporary NGINX listener needs port 80 free during initial HTTP-01 verification. The setup script removes it after issuance. Review the [CIS NGINX v3.1.0 checklist](docs/CIS.md) and the deployment-specific items before accepting traffic.
 
 1. Copy `.env.example` to a new `.env` with mode 600. Set `ADMIN_NETWORK` to the trusted administrator IP or CIDR seen by the edge proxy. Verify the source address before deploying behind NAT. Access to `/admin` and `/api/admin/` requires that network as well as application permissions. Set `DOMAIN_NAME`, `CERTBOT_EMAIL`, `YESOD_ADMIN_EMAIL`, `YESOD_ADMIN_PASSWORD`, `POSTGRES_PASSWORD`, `SIMPLETICKETS_APP_DB_PASSWORD` and `SIMPLETICKETS_DEPLOY_DB_PASSWORD`. Use a different random password for each account and keep the file private. The app reads its own database and administrator bootstrap settings on every start.
 2. Set the shell variables below to match the non-secret values in that file. Compose loads the remaining values from `.env`. Use a separate staging project, volumes and credentials for a rehearsal with `CERTBOT_STAGING=1`.

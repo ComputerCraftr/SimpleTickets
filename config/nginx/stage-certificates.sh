@@ -1,21 +1,27 @@
 #!/bin/sh
 set -eu
-: "${DOMAIN_NAME:?Set DOMAIN_NAME}"
+umask 077
 
-stage_file() {
-    source_file=$1
-    dest_file=$2
-    cp -L "$source_file" "${dest_file}.tmp"
-    chown 101:101 "${dest_file}.tmp"
-    chmod 400 "${dest_file}.tmp"
-    mv -f "${dest_file}.tmp" "$dest_file"
-}
+case "${1:-public}" in
+    public)
+        source_dir="/etc/letsencrypt/live/${DOMAIN_NAME:?Set DOMAIN_NAME}"
+        destination=/staged/public
+        set -- fullchain.pem privkey.pem chain.pem
+        ;;
+    client|server)
+        source_dir=/input
+        destination=/staged/identity
+        set -- ca.crt "$1.crt" "$1.key"
+        ;;
+    *) exit 1 ;;
+esac
 
-mkdir -p /staged/public /staged/proxy /staged/sidecar
-chown 101:101 /staged/public /staged/proxy /staged/sidecar
-chmod 700 /staged/public /staged/proxy /staged/sidecar
-for file in fullchain.pem privkey.pem chain.pem; do
-    stage_file "/etc/letsencrypt/live/$DOMAIN_NAME/$file" "/staged/public/$file"
+chmod 700 "$destination"
+chown 101:101 "$destination"
+for file do
+    test -s "$source_dir/$file"
+    cp -L "$source_dir/$file" "$destination/$file.tmp"
+    chmod 400 "$destination/$file.tmp"
+    chown 101:101 "$destination/$file.tmp"
+    mv -f "$destination/$file.tmp" "$destination/$file"
 done
-for file in ca.crt client.crt client.key; do stage_file "/input/proxy/$file" "/staged/proxy/$file"; done
-for file in ca.crt server.crt server.key; do stage_file "/input/sidecar/$file" "/staged/sidecar/$file"; done

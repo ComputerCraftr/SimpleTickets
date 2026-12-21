@@ -1,4 +1,4 @@
-"""Obtain a certificate using Certbot's standalone HTTP-01 listener."""
+"""Obtain a certificate using an isolated HTTP-01 webroot."""
 
 import os
 import re
@@ -33,35 +33,42 @@ def main() -> None:
         "compose",
         "-f",
         env.get("COMPOSE_FILE") or "docker-compose.prod.yml",
-        "run",
-        "--rm",
-        "--no-deps",
-        "--entrypoint",
     ]
-    subprocess.run(
-        [
-            *compose,
-            "certbot",
-            "-p",
-            f"{port}:80",
-            "certbot",
-            "certonly",
-            "--standalone",
-            *(["--staging"] if staging == "1" else []),
-            "--email",
-            email,
-            "-d",
-            domain,
-            "--rsa-key-size",
-            size,
-            "--agree-tos",
-            "--no-eff-email",
-            "--non-interactive",
-            "--keep-until-expiring",
-        ],
-        env=env,
-        check=True,
-    )
+    env["APP_HTTP_PORT"] = port
+    try:
+        subprocess.run(
+            [*compose, "up", "-d", "--wait", "acme-bootstrap"], env=env, check=True
+        )
+        subprocess.run(
+            [
+                *compose,
+                "run",
+                "--rm",
+                "--no-deps",
+                "--entrypoint",
+                "certbot",
+                "certbot",
+                "certonly",
+                "--webroot",
+                "-w",
+                "/var/www/certbot",
+                *(["--staging"] if staging == "1" else []),
+                "--email",
+                email,
+                "-d",
+                domain,
+                "--rsa-key-size",
+                size,
+                "--agree-tos",
+                "--no-eff-email",
+                "--non-interactive",
+                "--keep-until-expiring",
+            ],
+            env=env,
+            check=True,
+        )
+    finally:
+        subprocess.run([*compose, "rm", "-sf", "acme-bootstrap"], env=env, check=True)
     print("Certificate ready. Start or reload the production NGINX service.")
 
 

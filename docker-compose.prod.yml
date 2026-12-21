@@ -1,3 +1,16 @@
+x-nginx-image: &nginx-image
+  image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+
+x-stage-identity: &stage-identity
+  <<: *nginx-image
+  network_mode: none
+  read_only: true
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+  security_opt: [no-new-privileges:true]
+  entrypoint: ["/bin/sh", "/stage-certificates.sh"]
+  restart: "no"
+
 services:
   nginx:
     build:
@@ -22,6 +35,8 @@ services:
       - nginx_tls_public:/etc/nginx/tls:ro
       - nginx_tls_proxy:/etc/nginx/proxy-tls:ro
     depends_on:
+      stage-proxy:
+        condition: service_completed_successfully
       upstream-tls:
         condition: service_started
       certbot:
@@ -31,7 +46,7 @@ services:
     restart: unless-stopped
 
   upstream-tls:
-    image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+    <<: *nginx-image
     network_mode: "service:web"
     user: "101:101"
     read_only: true
@@ -47,9 +62,47 @@ services:
       web:
         condition: service_healthy
         restart: true
-      certbot:
-        condition: service_healthy
+      stage-sidecar:
+        condition: service_completed_successfully
     restart: unless-stopped
+
+  stage-proxy:
+    <<: *stage-identity
+    command: ["client"]
+    volumes:
+      - ${UPSTREAM_PKI_DIR:-./.secrets/upstream}/proxy:/input:ro
+      - nginx_tls_proxy:/staged/identity
+      - ./config/nginx/stage-certificates.sh:/stage-certificates.sh:ro
+
+  stage-sidecar:
+    <<: *stage-identity
+    command: ["server"]
+    volumes:
+      - ${UPSTREAM_PKI_DIR:-./.secrets/upstream}/sidecar:/input:ro
+      - nginx_tls_sidecar:/staged/identity
+      - ./config/nginx/stage-certificates.sh:/stage-certificates.sh:ro
+
+  acme-bootstrap:
+    profiles: [bootstrap]
+    <<: *nginx-image
+    user: "101:101"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:uid=101,gid=101,mode=0700
+    entrypoint: ["nginx", "-c", "/acme.conf", "-g", "daemon off;"]
+    volumes:
+      - certbot_www:/var/www/certbot:ro
+      - ./config/nginx/acme.conf:/acme.conf:ro
+    ports:
+      - "${APP_HTTP_PORT:-80}:8080"
+    networks: [frontend]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/ready"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
 
   certbot:
     image: certbot/certbot:latest
@@ -59,20 +112,15 @@ services:
       - certbot_www:/var/www/certbot
       - certbot_conf:/etc/letsencrypt
       - nginx_tls_public:/staged/public
-      - nginx_tls_proxy:/staged/proxy
-      - nginx_tls_sidecar:/staged/sidecar
-      - ${UPSTREAM_PKI_DIR:-./.secrets/upstream}/proxy:/input/proxy:ro
-      - ${UPSTREAM_PKI_DIR:-./.secrets/upstream}/sidecar:/input/sidecar:ro
       - ./config/nginx/stage-certificates.sh:/stage-certificates.sh:ro
       - ./config/nginx/renew-certificates.sh:/renew-certificates.sh:ro
     entrypoint: ["/bin/sh", "/renew-certificates.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "test -s /staged/public/fullchain.pem && test -s /staged/sidecar/server.key && test -s /staged/proxy/client.key"]
+      test: ["CMD-SHELL", "test -s /staged/public/fullchain.pem && test -s /staged/public/privkey.pem && test -s /staged/public/chain.pem"]
       interval: 5s
       timeout: 3s
       retries: 6
-    networks:
-      - frontend
+    networks: [acme]
     restart: unless-stopped
 
   web:
@@ -139,6 +187,8 @@ volumes:
   nginx_tls_sidecar:
 
 networks:
+  acme:
+    driver: bridge
   frontend:
   backend:
     internal: true

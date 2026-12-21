@@ -24,6 +24,8 @@ openssl req -x509 -newkey rsa:2048 -nodes -keyout "$folder/privkey.pem" \
     -out "$folder/fullchain.pem" -subj "/CN=$DOMAIN_NAME" \
     -addext "subjectAltName=DNS:$DOMAIN_NAME" -days 1 2>/dev/null
 cp "$folder/fullchain.pem" "$folder/chain.pem"
+mkdir -p /var/www/certbot/.well-known/acme-challenge
+printf 'local-token' > /var/www/certbot/.well-known/acme-challenge/check
 """
 
 
@@ -44,6 +46,11 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
     override.write_text(
         f"services:\n  nginx:\n    ports: !override {json.dumps(ports)}\n"
     )
+    if production:
+        with override.open("a") as target:
+            target.write(
+                '  acme-bootstrap:\n    ports: !override ["127.0.0.1::8080"]\n'
+            )
     base = [
         "docker",
         "compose",
@@ -70,6 +77,26 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 check=True,
             ).stdout
             or ""
+        )
+
+    def check_challenge(service_name: str) -> None:
+        address = compose("port", service_name, "8080", capture=True).strip()
+        assert (
+            subprocess.check_output(
+                [
+                    "curl",
+                    "--noproxy",
+                    "*",
+                    "--fail",
+                    "-sS",
+                    "--max-time",
+                    "10",
+                    "-H",
+                    f"Host: {DOMAIN}",
+                    f"http://{address}/.well-known/acme-challenge/check",
+                ]
+            )
+            == b"local-token"
         )
 
     def nginx(command: str) -> str:
@@ -327,6 +354,11 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 "-ec",
                 CERTIFICATE,
             )
+            try:
+                compose("up", "-d", "--wait", "acme-bootstrap")
+                check_challenge("acme-bootstrap")
+            finally:
+                compose("rm", "-sf", "acme-bootstrap")
         origin = up()
         if production:
             compose("cp", "nginx:/etc/nginx/tls/fullchain.pem", str(work / "test.crt"))
@@ -403,10 +435,16 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 grep -E '^NoNewPrivs:[[:space:]]+1$' /proc/1/status
                 cat /etc/apk/repositories
                 stat -c '%n %u:%g:%a' /etc/nginx {config} /tmp /tmp/nginx.pid {keys}
-                for key in {keys}; do test "$(stat -c %a "$key")" = 400; done
+                for key in {keys}; do test "$(stat -c %u:%g:%a "$key")" = 101:101:400; done
             """,
             )
         if production:
+            check_challenge("nginx")
+            request("/api/health")
+            # Exercise the renewal hook without contacting an ACME authority.
+            compose("exec", "-T", "certbot", "sh", "/stage-certificates.sh")
+            nginx("nginx -c /tmp/nginx.conf -s reload")
+            request("/api/health")
             http_port = (
                 compose("port", "nginx", "8080", capture=True).strip().rsplit(":", 1)[1]
             )
