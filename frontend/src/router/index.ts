@@ -8,6 +8,7 @@ import TicketsView from "../views/TicketsView.vue";
 import CalendarStatsView from "../views/CalendarStatsView.vue";
 
 export const routes = [
+    { path: "/profile", name: "profile", component: () => import("../views/ProfileView.vue") },
     {
         path: "/inventory",
         name: "inventory",

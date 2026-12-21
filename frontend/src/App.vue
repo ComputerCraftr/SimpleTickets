@@ -128,6 +128,11 @@ onUnmounted(() => media?.removeEventListener("change", applyTheme));
                         <a v-if="canAccessAdmin(session.permissions)" href="/admin"
                             >Administration</a
                         >
+                        <RouterLink
+                            v-if="session.authenticated && !session.impersonating"
+                            to="/profile"
+                            >Profile</RouterLink
+                        >
                         <RouterLink v-if="!session.authenticated" to="/login">Sign in</RouterLink>
                         <button v-else type="button" @click="signOut">Sign out</button>
                     </nav>
