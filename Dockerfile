@@ -14,6 +14,11 @@ COPY --chown=node:node frontend/index.html frontend/tsconfig.json frontend/vite.
 COPY --chown=node:node frontend/src ./src
 RUN npm run build
 
+FROM node:${NODE_VERSION}-bookworm-slim AS export-dependencies
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --prefer-offline
+
 FROM haskell:${GHC_VERSION}-slim-bookworm AS build-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgmp-dev libffi-dev zlib1g-dev libncurses-dev libpq-dev ca-certificates \
@@ -42,7 +47,7 @@ ARG GHC_VERSION
 ARG BUILD_MODE=prod
 COPY --chown=33:33 app ./app
 COPY --chown=33:33 src ./src
-COPY --chown=33:33 sql/postgres_indexes.sql ./sql/
+COPY --chown=33:33 sql/postgres_indexes.sql sql/report.sql ./sql/
 COPY --chown=33:33 templates ./templates
 COPY --chown=33:33 config/settings.yml config/models.persistentmodels config/routes.yesodroutes config/favicon.ico config/robots.txt ./config/
 RUN --mount=type=cache,id=simpletickets-work-${TARGETARCH}-${GHC_VERSION}-${BUILD_MODE},target=/app/.stack-work,uid=33,gid=33,mode=0700,sharing=locked \
@@ -54,13 +59,16 @@ RUN --mount=type=cache,id=simpletickets-work-${TARGETARCH}-${GHC_VERSION}-${BUIL
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libgmp10 libpq5 ca-certificates curl \
+    libatomic1 libgmp10 libpq5 ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o 33 -g 33 -m 0700 /var/lib/simpletickets
 WORKDIR /app
-# Settings and templates are embedded. Only the executable ships in this stage.
+COPY --from=export-dependencies /usr/local/bin/node /usr/local/bin/node
+COPY --from=export-dependencies /app/frontend/node_modules /app/frontend/node_modules
+COPY --chown=0:33 --chmod=0440 scripts/asset-export.cjs /app/frontend/asset-export.cjs
+# The browser bundle stays in Nginx. Node runs the bounded export worker.
 COPY --from=backend-build --chown=0:33 /app/bin/simple-tickets ./bin/simple-tickets
-RUN chgrp -R 33 /app \
+RUN node --version && chgrp -R 33 /app \
     && find /app -type d -exec chmod 0550 {} + \
     && chmod 0550 /app/bin/simple-tickets
 ENV LANG=C.UTF-8 YESOD_SESSION_KEY_FILE=/var/lib/simpletickets/client_session_key.aes

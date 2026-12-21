@@ -246,7 +246,7 @@ http {
         location /auth/ { proxy_pass https://yesod_backend; }
         location = /favicon.ico { proxy_pass https://yesod_backend; }
         location = /robots.txt { proxy_pass https://yesod_backend; }
-        location ~ ^/(?:|login|signup|tickets|calendar)$ {
+        location ~ ^/(?:|login|signup|tickets|inventory|calendar)$ {
             try_files /static/dist/index.html =503;
         }
         location / { return 404; }

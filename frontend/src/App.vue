@@ -140,6 +140,11 @@ onMounted(() => {
                         >
                             Statistics Calendar
                         </RouterLink>
+                        <RouterLink
+                            v-if="session.permissions?.includes('inventory.view')"
+                            to="/inventory"
+                            >Inventory</RouterLink
+                        >
                         <a v-if="canAccessAdmin(session.permissions)" href="/admin"
                             >Administration</a
                         >

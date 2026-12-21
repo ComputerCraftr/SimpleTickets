@@ -40,3 +40,9 @@
 /api/admin/companies/#CompanyId           ApiAdminCompanyR         PATCH
 /api/admin/impersonate                    ApiAdminImpersonateR     POST
 /api/admin/impersonation-logs             ApiAdminImpersonationLogsR GET
+
+/api/assets ApiAssetsR GET POST
+/api/assets/#AssetId ApiAssetR GET PATCH
+/api/assets/#AssetId/history ApiAssetHistoryR GET
+/api/inventory ApiInventoryR GET POST
+/api/reports/depreciation ApiDepreciationR GET

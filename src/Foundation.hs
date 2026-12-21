@@ -25,6 +25,7 @@ import qualified Yesod.Core.Unsafe as Unsafe
 data App = App
     { appSettings :: AppSettings
     , appConnPool :: ConnectionPool
+    , appReportSlots :: IORef ([UserId], Bool)
     , appHttpManager :: Manager
     , appLogger :: Logger
     }

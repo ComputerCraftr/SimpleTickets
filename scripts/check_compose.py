@@ -262,7 +262,15 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 assert "content-type: text/css" in headers
             assert "immutable" in headers and "max-age=31536000" in headers
             assert b'id="app"' not in data and "set-cookie:" not in headers
-        elif path in ("/", "/login", "/signup", "/tickets", "/calendar", "/admin"):
+        elif path in (
+            "/",
+            "/login",
+            "/signup",
+            "/tickets",
+            "/inventory",
+            "/calendar",
+            "/admin",
+        ):
             assert "cache-control: no-store" in headers and "set-cookie:" not in headers
             assert "content-type: text/html" in headers and b'id="app"' in data
         return data
@@ -273,7 +281,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             nginx("sha256sum /srv/www/static/dist/index.html").split()[0]
             == hashlib.sha256(html).hexdigest()
         )
-        for route in ("/login", "/signup", "/tickets", "/calendar"):
+        for route in ("/login", "/signup", "/tickets", "/inventory", "/calendar"):
             assert request(route) == html
         if production:
             request("/admin", 403)

@@ -8,6 +8,11 @@ import TicketsView from "../views/TicketsView.vue";
 import CalendarStatsView from "../views/CalendarStatsView.vue";
 
 export const routes = [
+    {
+        path: "/inventory",
+        name: "inventory",
+        component: () => import("../views/InventoryView.vue"),
+    },
     { path: "/admin", name: "admin", component: AdminAccountsView },
     { path: "/login", name: "login", component: LoginView },
     { path: "/signup", name: "signup", component: SignupView },
@@ -39,6 +44,8 @@ router.beforeEach(async (to) => {
         if (to.name === "login" || to.name === "signup")
             return auth.authenticated ? "/tickets" : true;
         if (!auth.authenticated) return "/login";
+        if (to.name === "inventory" && !auth.permissions?.includes("inventory.view"))
+            return "/tickets";
         if (to.name === "admin" && !canAccessAdmin(auth.permissions)) return "/tickets";
         if (to.name === "calendar" && !auth.permissions?.includes(permission.viewReports)) {
             return "/tickets";

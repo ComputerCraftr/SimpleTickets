@@ -27,6 +27,7 @@ module Application (
 import qualified Control.Exception as E
 import Control.Monad.Logger (LoggingT, NoLoggingT, liftLoc, runLoggingT, runNoLoggingT)
 import Data.Pool (destroyAllResources)
+import Database.Depreciation (snapshotJob)
 import Database.Indexes (ensureIndexes)
 import Database.Persist.Postgresql (
     createPostgresqlPool,
@@ -76,6 +77,8 @@ import System.Log.FastLogger (
 
 import Handler.Api.Admin
 import Handler.Api.Auth
+import Handler.Api.Depreciation
+import Handler.Api.Inventory
 import Handler.Api.Meta
 import Handler.Api.Stats
 import Handler.Api.Tickets
@@ -93,6 +96,7 @@ makeFoundationWith initialize appSettings = do
     schemaModeValue <- Env.lookupEnv "YESOD_SCHEMA_MODE"
     schemaMode <- P.either (P.ioError . P.userError) pure $ parseSchemaMode schemaModeValue
     appHttpManager <- getGlobalManager
+    appReportSlots <- newIORef ([], False)
     E.bracketOnError (newStdoutLoggerSet defaultBufSize) rmLoggerSet $ \logs -> do
         appLogger <- makeYesodLogger logs
         let mkFoundation appConnPool = App{..}
@@ -171,6 +175,7 @@ appMain :: IO ()
 appMain = do
     args <- Env.getArgs
     case args of
+        ["--inventory-snapshots"] -> runSchemaInspector (requireProductionSchema >> snapshotJob)
         ["--print-schema-sql"] -> runSchemaInspector printSchemaSQL
         ["--check-schema-drift"] -> runSchemaInspector checkSchemaDrift
         _ -> do

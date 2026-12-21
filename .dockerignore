@@ -7,6 +7,7 @@
 !app/**/*.hs
 !src/**/*.hs
 !sql/postgres_indexes.sql
+!sql/report.sql
 !config/settings.yml
 !config/models.persistentmodels
 !config/routes.yesodroutes
@@ -26,3 +27,4 @@
 !config/nginx/docker-entrypoint-tls.sh
 !frontend/compress.ts
 !config/nginx/encoding.js
+!scripts/asset-export.cjs
