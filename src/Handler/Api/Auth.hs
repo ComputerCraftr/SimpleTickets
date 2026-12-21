@@ -130,7 +130,8 @@ postApiAuthSignupR = do
                         resolvedCompanyId <- resolveSignupCompany req mSite now
 
                         uid <-
-                            insert
+                            insertAccount
+                                [custRoleId]
                                 User
                                     { userIdent = emailClean
                                     , userEmail = emailClean
@@ -141,7 +142,6 @@ postApiAuthSignupR = do
                                     , userMobile = Nothing
                                     , userAvatarUrl = Nothing
                                     , userPassword = Just passHash
-                                    , userRoleId = custRoleId
                                     , userCompanyId = resolvedCompanyId
                                     , userAddressId = Nothing
                                     , userIsActive = True

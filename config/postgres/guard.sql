@@ -4,7 +4,7 @@ select pg_advisory_xact_lock(1973922301, 1);
 -- Do not turn an existing unversioned deployment into a fresh installation.
 do $$
 declare
-    expected_version constant integer := 1;
+    versions integer[];
 begin
     if to_regclass('public.schema_migrations') is null and exists (
         -- A fresh cluster has only system schemas and an empty public schema.
@@ -19,9 +19,9 @@ begin
         raise exception 'Unversioned database; use an empty database for this release';
     end if;
     if to_regclass('public.schema_migrations') is not null then
-        if (select array_agg(version order by version) from public.schema_migrations)
-           is distinct from array[expected_version] then
-            raise exception 'Unexpected SimpleTickets migration version; expected version %', expected_version;
+        select array_agg(version order by version) into versions from public.schema_migrations;
+        if versions is null or versions not in (array[1], array[1,2]) then
+            raise exception 'Unexpected SimpleTickets migration version; found %', versions;
         end if;
     end if;
 end

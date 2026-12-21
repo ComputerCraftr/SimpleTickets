@@ -22,3 +22,9 @@ import Database.Persist.Quasi
 share
     [mkPersist sqlSettings, mkMigrate "migrateAll"]
     $(persistFileWith lowerCaseSettings "config/models.persistentmodels")
+
+insertAccount :: (MonadIO m) => [RoleId] -> User -> ReaderT SqlBackend m UserId
+insertAccount roles user = do
+    uid <- insert user
+    insertMany_ (map (Membership uid) roles)
+    pure uid

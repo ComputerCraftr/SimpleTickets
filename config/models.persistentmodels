@@ -1,6 +1,6 @@
 -- Normalized 3NF Persistent entity schema for SimpleTickets (PostgreSQL 19)
 -- Single Address table, Company with primary office Address, SiteLocation
--- belonging to one primary Company & Address, unified User (one name/email/role/company),
+-- belonging to one primary Company & Address, unified User (name/email/company),
 -- many-to-many UserSiteLocation, DB-backed RBAC, and audited ImpersonationLog.
 
 Address json
@@ -71,7 +71,6 @@ User json
     mobile Text Maybe
     avatarUrl Text Maybe
     password Text Maybe
-    roleId RoleId
     companyId CompanyId Maybe
     addressId AddressId Maybe
     isActive Bool default=true
@@ -166,6 +165,7 @@ TicketThread json
     statusId TicketStatusId Maybe
     assignedToId UserId Maybe
     createdByUserId UserId Maybe
+    authorRole RoleId Maybe
     createdAt UTCTime default=now()
     updatedAt UTCTime default=now()
     deriving Show Eq
@@ -175,4 +175,77 @@ ThreadAttachment json
     name Text
     url Text Maybe
     size Int64 Maybe
+    deriving Show Eq
+
+Membership
+    userId UserId
+    roleId RoleId
+    UniqueMembership userId roleId
+    deriving Show Eq
+
+InventoryScope
+    roleId RoleId
+    scope Text
+    UniqueScope roleId
+    deriving Show Eq
+
+InventoryCurrency
+    companyId CompanyId
+    code Text
+    UniqueCurrency companyId
+    deriving Show Eq
+
+AssetCategory
+    companyId CompanyId
+    name Text
+    life Int
+    residual Int64
+    UniqueCategory companyId name
+    deriving Show Eq
+
+Asset
+    companyId CompanyId
+    tag Text
+    name Text
+    groupRef AssetCategoryId
+    site SiteLocationId
+    holder UserId Maybe
+    created UTCTime
+    UniqueAssetTag companyId tag
+    deriving Show Eq
+
+AssetEvent
+    assetId AssetId
+    actor UserId
+    recorded UTCTime
+    effective Day
+    kind Text
+    note Text
+    site SiteLocationId
+    holder UserId Maybe
+    amount Int64 Maybe
+    life Int Maybe
+    residual Int64 Maybe
+    currency Text Maybe
+    deriving Show Eq
+
+AssetTransfer
+    assetId AssetId
+    destination SiteLocationId
+    holder UserId Maybe
+    UniqueTransfer assetId
+    deriving Show Eq
+
+AssetSnapshot
+    assetId AssetId
+    cutoff Day
+    currency Text Maybe
+    cost Int64 Maybe
+    depreciation Int64
+    adjustments Int64
+    exactCharge Text Maybe
+    service Day Maybe
+    expires Day Maybe
+    residual Int64 Maybe
+    UniqueSnapshot assetId cutoff
     deriving Show Eq

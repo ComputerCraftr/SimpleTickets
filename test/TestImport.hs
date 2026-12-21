@@ -165,7 +165,8 @@ createUserWithRole email givenName familyName seedRoleCode mCompanyId siteLinks 
         Nothing -> error ("Missing seeded role: " ++ unpack seedRoleCode)
     now <- liftIO getCurrentTime
     uid <-
-        insert
+        insertAccount
+            [roleKey]
             User
                 { userIdent = email
                 , userEmail = email
@@ -176,7 +177,6 @@ createUserWithRole email givenName familyName seedRoleCode mCompanyId siteLinks 
                 , userMobile = Nothing
                 , userAvatarUrl = Nothing
                 , userPassword = Just passHash
-                , userRoleId = roleKey
                 , userCompanyId = toSqlKey <$> mCompanyId
                 , userAddressId = Nothing
                 , userIsActive = True

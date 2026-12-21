@@ -879,7 +879,7 @@ spec = withApp $ do
                         , "lastName" .= ("Agent" :: Text)
                         , "email" .= ("art.agent2@example.org" :: Text)
                         , "password" .= ("ArtPass12345!" :: Text)
-                        , "roleId" .= agentRoleRaw
+                        , "roleIds" .= [custRoleRaw, agentRoleRaw, agentRoleRaw]
                         , "companyId" .= westCompRaw
                         , "siteLocationIds" .= ([westSiteRaw, hqRaw] :: [Int64])
                         , "primarySiteLocationId" .= hqRaw
@@ -890,6 +890,10 @@ spec = withApp $ do
             artUid <- case mArt of
                 Just (Entity k _) -> return k
                 Nothing -> error "Art missing after admin creation"
+            memberships <- runDB $ selectList [MembershipUserId ==. artUid] []
+            liftIO
+                $ sort (map (fromSqlKey . membershipRoleId . entityVal) memberships)
+                `shouldBe` sort [custRoleRaw, agentRoleRaw]
             artLinks <- runDB $ selectList [UserSiteLocationUserId ==. artUid] []
             liftIO $ do
                 length artLinks `shouldBe` (2 :: Int)

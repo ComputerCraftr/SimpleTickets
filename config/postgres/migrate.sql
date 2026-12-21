@@ -4,7 +4,13 @@ set local search_path = public;
 \ir guard.sql
 \ir verify_roles.sql
 
-select to_regclass('public.schema_migrations') is null as install_baseline \gset
-\if :install_baseline
-    \ir ../../sql/migrations/001_baseline.sql
+select to_regclass('public.schema_migrations') is null as fresh_install \gset
+\if :fresh_install
+    -- The current baseline excludes the retired single-role column.
+    \ir ../../sql/migrations/current_baseline.sql
+\endif
+select not :'fresh_install'::boolean as upgrade_legacy,
+       not exists (select from schema_migrations where version = 2) as install_inventory \gset
+\if :install_inventory
+    \ir ../../sql/migrations/002_inventory.sql
 \endif

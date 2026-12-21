@@ -29,6 +29,12 @@ seedDefaultData = do
 
     permMap <- seedPermissions
     roleMap <- seedRoles permMap
+    forM_ Perm.inventoryGrants $ \(code, scope, actions) ->
+        forM_ (Map.lookup code roleMap) $ \rid -> do
+            fresh <- insertUnique (InventoryScope rid scope)
+            when (isJust fresh) $ forM_ actions $ \action ->
+                forM_ (Map.lookup (Perm.inventory action) permMap) $ \pid ->
+                    void $ insertBy (RolePermission rid pid)
     (companyId, hqSiteId) <- seedPrimaryCompanyAndSites
     seedBootstrapAdmin roleMap companyId hqSiteId
 
@@ -197,7 +203,8 @@ seedBootstrapAdmin roleMap companyId hqSiteId =
                     now <- liftIO getCurrentTime
                     hashed <- hashPasswordText adminPass
                     uid <-
-                        insert
+                        insertAccount
+                            [adminRoleId]
                             User
                                 { userIdent = adminEmail
                                 , userEmail = adminEmail
@@ -208,7 +215,6 @@ seedBootstrapAdmin roleMap companyId hqSiteId =
                                 , userMobile = Nothing
                                 , userAvatarUrl = Nothing
                                 , userPassword = Just hashed
-                                , userRoleId = adminRoleId
                                 , userCompanyId = Just companyId
                                 , userAddressId = Nothing
                                 , userIsActive = True
@@ -219,72 +225,78 @@ seedBootstrapAdmin roleMap companyId hqSiteId =
 
 defaultPermissions :: [Permission]
 defaultPermissions =
-    [ Permission Perm.createTickets "Create Tickets" (Just "Open new support tickets")
-    , Permission
-        Perm.viewOwnTickets
-        "View Own Tickets"
-        (Just "View and reply to tickets where user is the requester")
-    , Permission
-        Perm.viewAllTickets
-        "View All Tickets"
-        (Just "Search and view all tickets across customers and sites")
-    , Permission
-        Perm.manageTickets
-        "Manage Tickets"
-        (Just "Update status/priority/assignee/site, post internal notes, and delete tickets")
-    , Permission
-        Perm.manageCustomers
-        "Manage Customers"
-        (Just "View and create customer profiles")
-    , Permission
-        Perm.viewReports
-        "View Statistics & Reports"
-        (Just "Access Ticket Statistics Calendar, site/agent reports, and CSV exports")
-    , Permission
-        Perm.manageSites
-        "Manage Sites & Companies"
-        (Just "Create and update companies, primary office addresses, and site locations")
-    , Permission
-        Perm.manageAccounts
-        "Manage Accounts & Roles"
-        (Just "Create/edit user accounts, assign roles/sites, and update role permissions")
-    , Permission
-        Perm.impersonateAccounts
-        "Impersonate Accounts"
-        (Just "Temporarily act as another user with full audit logging")
+    [ Permission (Perm.inventory a) ("Inventory · " <> a) Nothing
+    | a <- ordNub [x | (_, _, xs) <- Perm.inventoryGrants, x <- xs]
     ]
+        ++ [ Permission Perm.createTickets "Create Tickets" (Just "Open new support tickets")
+           , Permission
+                Perm.viewOwnTickets
+                "View Own Tickets"
+                (Just "View and reply to tickets where user is the requester")
+           , Permission
+                Perm.viewAllTickets
+                "View All Tickets"
+                (Just "Search and view all tickets across customers and sites")
+           , Permission
+                Perm.manageTickets
+                "Manage Tickets"
+                (Just "Update status/priority/assignee/site, post internal notes, and delete tickets")
+           , Permission
+                Perm.manageCustomers
+                "Manage Customers"
+                (Just "View and create customer profiles")
+           , Permission
+                Perm.viewReports
+                "View Statistics & Reports"
+                (Just "Access Ticket Statistics Calendar, site/agent reports, and CSV exports")
+           , Permission
+                Perm.manageSites
+                "Manage Sites & Companies"
+                (Just "Create and update companies, primary office addresses, and site locations")
+           , Permission
+                Perm.manageAccounts
+                "Manage Accounts & Roles"
+                (Just "Create/edit user accounts, assign roles/sites, and update role permissions")
+           , Permission
+                Perm.impersonateAccounts
+                "Impersonate Accounts"
+                (Just "Temporarily act as another user with full audit logging")
+           ]
 
 defaultRoles :: [(Role, [Text])]
 defaultRoles =
-    [
-        ( Role
-            Defaults.customerRoleCode
-            "Customer"
-            (Just "Can submit tickets and view/reply to their own tickets")
-            True
-        , customerPermissions
-        )
-    ,
-        ( Role "agent" "Agent" (Just "Support agent who manages tickets across assigned sites") True
-        , agentPermissions
-        )
-    ,
-        ( Role
-            "supervisor"
-            "Supervisor"
-            (Just "Support supervisor with ticket statistics and reporting access")
-            True
-        , supervisorPermissions
-        )
-    ,
-        ( Role
-            Defaults.adminRoleCode
-            "Admin"
-            (Just "Full administrative control including accounts, roles, sites, reports, and impersonation")
-            True
-        , supervisorPermissions ++ [Perm.manageSites, Perm.manageAccounts, Perm.impersonateAccounts]
-        )
+    [ (Role "inventory_manager" "Inventory Manager" Nothing True, [])
+    , (Role "finance" "Finance" Nothing True, [])
     ]
+        ++ [
+               ( Role
+                    Defaults.customerRoleCode
+                    "Customer"
+                    (Just "Can submit tickets and view/reply to their own tickets")
+                    True
+               , customerPermissions
+               )
+           ,
+               ( Role "agent" "Agent" (Just "Support agent who manages tickets across assigned sites") True
+               , agentPermissions
+               )
+           ,
+               ( Role
+                    "supervisor"
+                    "Supervisor"
+                    (Just "Support supervisor with ticket statistics and reporting access")
+                    True
+               , supervisorPermissions
+               )
+           ,
+               ( Role
+                    Defaults.adminRoleCode
+                    "Admin"
+                    (Just "Full administrative control including accounts, roles, sites, reports, and impersonation")
+                    True
+               , supervisorPermissions ++ [Perm.manageSites, Perm.manageAccounts, Perm.impersonateAccounts]
+               )
+           ]
   where
     customerPermissions = [Perm.createTickets, Perm.viewOwnTickets]
     agentPermissions = customerPermissions ++ [Perm.viewAllTickets, Perm.manageTickets, Perm.manageCustomers]

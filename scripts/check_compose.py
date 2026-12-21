@@ -159,7 +159,10 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         assert role == "t", (
             "Runtime database role is not restricted or web is not using it"
         )
-        assert app_query("SELECT version FROM public.schema_migrations") == "1"
+        assert (
+            app_query("SELECT version FROM public.schema_migrations ORDER BY version")
+            == "1\n2"
+        )
 
     def verify_schema_drift() -> None:
         # Persistent's information_schema reads need owner visibility into FKs.

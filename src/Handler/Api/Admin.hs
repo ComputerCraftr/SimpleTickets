@@ -30,7 +30,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
 import qualified Database.Defaults as Defaults
-import Database.Persist.Sql (fromSqlKey, toSqlKey)
+import Database.Persist.Sql (fromSqlKey, rawExecute, toSqlKey)
 import Import
 
 data AddressInput = AddressInput
@@ -144,7 +144,7 @@ data CreateUserReq = CreateUserReq
     , curPassword :: Text
     , curJobTitle :: Maybe Text
     , curPhone :: Maybe Text
-    , curRoleId :: Int64
+    , curRoleIds :: [Int64]
     , curCompanyId :: Maybe Int64
     , curSiteLocationIds :: [Int64]
     , curPrimarySiteLocationId :: Maybe Int64
@@ -165,8 +165,7 @@ instance FromJSON CreateUserReq where
             .:? "jobTitle"
             <*> o
             .:? "phone"
-            <*> o
-            .: "roleId"
+            <*> (o .: "roleIds" <|> ((: []) <$> o .: "roleId"))
             <*> o
             .:? "companyId"
             <*> o
@@ -182,7 +181,7 @@ data UpdateUserReq = UpdateUserReq
     , uurPassword :: Maybe Text
     , uurJobTitle :: Maybe Text
     , uurPhone :: Maybe Text
-    , uurRoleId :: Maybe Int64
+    , uurRoleIds :: Maybe [Int64]
     , uurCompanyId :: Maybe (Maybe Int64)
     , uurIsActive :: Maybe Bool
     , uurSiteLocationIds :: Maybe [Int64]
@@ -204,8 +203,7 @@ instance FromJSON UpdateUserReq where
             .:? "jobTitle"
             <*> o
             .:? "phone"
-            <*> o
-            .:? "roleId"
+            <*> ((Just <$> o .: "roleIds") <|> (fmap (: []) <$> o .:? "roleId"))
             <*> o
             .:! "companyId"
             <*> o
@@ -217,11 +215,12 @@ instance FromJSON UpdateUserReq where
 
 data UpdateRolePermsReq = UpdateRolePermsReq
     { urpPermissionCodes :: [Text]
+    , urpScope :: Maybe Text
     }
 
 instance FromJSON UpdateRolePermsReq where
     parseJSON = withObject "UpdateRolePermsReq" $ \o ->
-        UpdateRolePermsReq <$> o .: "permissionCodes"
+        UpdateRolePermsReq <$> o .: "permissionCodes" <*> o .:? "scope"
 
 data StartImpersonationReq = StartImpersonationReq
     { sirTargetUserId :: Int64
@@ -298,7 +297,23 @@ patchApiAdminSiteLocationR sid = do
     now <- liftIO getCurrentTime
 
     res <- runDB $ do
+        rawExecute "LOCK TABLE site_location IN SHARE ROW EXCLUSIVE MODE" []
         mSite <- get sid
+        assigned <- exists [AssetSite ==. sid]
+        moving <- exists [AssetTransferDestination ==. sid]
+        historical <- exists [AssetEventSite ==. sid]
+        when
+            ( (assigned || moving || historical)
+                && maybe
+                    False
+                    (\cid -> maybe False ((/= toSqlKey cid) . siteLocationCompanyId) mSite)
+                    (usrCompanyId req)
+            )
+            $ lift
+            $ invalidArgs ["A site with asset history cannot change companies"]
+        when ((assigned || moving) && usrIsActive req == Just False)
+            $ lift
+            $ invalidArgs ["Transfer assets before closing this site"]
         case mSite of
             Nothing -> return $ Left (status404, "Site location not found." :: Text)
             Just existing -> do
@@ -381,7 +396,7 @@ getApiAdminUsersR = do
 
 postApiAdminUsersR :: Handler Value
 postApiAdminUsersR = do
-    void $ requirePermission Perm.manageAccounts
+    ctx <- requirePermission Perm.manageAccounts
     req <- requireCheckJsonBody :: Handler CreateUserReq
     let firstClean = T.strip (curFirstName req)
         lastClean = T.strip (curLastName req)
@@ -417,13 +432,13 @@ postApiAdminUsersR = do
         case mDup of
             Just _ -> return $ Left (status409, "An account with that email already exists." :: Text)
             Nothing -> do
-                let roleKey = toSqlKey (curRoleId req) :: RoleId
-                mRole <- get roleKey
+                mRole <- grantable ctx (curRoleIds req)
                 case mRole of
                     Nothing -> return $ Left (status400, "Selected role does not exist.")
                     Just _ -> do
                         uid <-
-                            insert
+                            insertAccount
+                                (map toSqlKey (ordNub (curRoleIds req)))
                                 User
                                     { userIdent = emailClean
                                     , userEmail = emailClean
@@ -434,7 +449,6 @@ postApiAdminUsersR = do
                                     , userMobile = Nothing
                                     , userAvatarUrl = Nothing
                                     , userPassword = Just passHash
-                                    , userRoleId = roleKey
                                     , userCompanyId = toSqlKey <$> curCompanyId req
                                     , userAddressId = Nothing
                                     , userIsActive = True
@@ -471,9 +485,9 @@ patchApiAdminUserR targetUid = do
                 fromMaybe
                     (map (fromSqlKey . userSiteLocationSiteLocationId . entityVal) links)
                     (uurSiteLocationIds req)
-        roleExists <- case uurRoleId req of
+        roleExists <- case uurRoleIds req of
             Nothing -> return True
-            Just rid -> isJust <$> get (toSqlKey rid :: RoleId)
+            Just ids -> isJust <$> grantable ctx ids
         ok <- validateUserReferences company sites (uurPrimarySiteLocationId req)
         return $ roleExists && ok
     unless validRefs
@@ -495,23 +509,31 @@ patchApiAdminUserR targetUid = do
             Just <$> hashPasswordText p
 
     res <- runDB $ do
+        rawExecute "LOCK TABLE membership IN SHARE ROW EXCLUSIVE MODE" []
+        rawExecute "LOCK TABLE \"user\" IN SHARE ROW EXCLUSIVE MODE" []
         mExisting <- get targetUid
+        forM_ (uurCompanyId req) $ \cid -> when ((mExisting >>= userCompanyId) /= fmap toSqlKey cid) $ do
+            assigned <- exists [AssetHolder ==. Just targetUid]
+            moving <- exists [AssetTransferHolder ==. Just targetUid]
+            when (assigned || moving) $ lift $ invalidArgs ["Clear asset assignments before changing company"]
         case mExisting of
             Nothing -> return $ Left (status404, "User not found." :: Text)
             Just existing -> do
                 -- Prevent demoting or deactivating the last active admin
                 mAdminRole <- getBy (UniqueRoleCode Defaults.adminRoleCode)
-                let isCurrentlyAdmin = fmap entityKey mAdminRole == Just (userRoleId existing)
-                    willStayAdmin = case uurRoleId req of
+                current <- map entityKey <$> loadRoles targetUid
+                let isCurrentlyAdmin = maybe False ((`elem` current) . entityKey) mAdminRole
+                    willStayAdmin = case uurRoleIds req of
                         Nothing -> isCurrentlyAdmin
-                        Just rid -> fmap entityKey mAdminRole == Just (toSqlKey rid)
+                        Just ids -> maybe False ((`elem` ids) . fromSqlKey . entityKey) mAdminRole
                     willStayActive = fromMaybe (userIsActive existing) (uurIsActive req)
                 if isCurrentlyAdmin && userIsActive existing && (not willStayAdmin || not willStayActive)
                     then do
                         activeAdmins <- case mAdminRole of
                             Nothing -> return 0
-                            Just (Entity adminRid _) ->
-                                count [UserRoleId ==. adminRid, UserIsActive ==. True]
+                            Just (Entity adminRid _) -> do
+                                links <- selectList [MembershipRoleId ==. adminRid] []
+                                count [UserId <-. map (membershipUserId . entityVal) links, UserIsActive ==. True]
                         if activeAdmins <= 1
                             then return $ Left (status400, "Cannot demote or deactivate the last active admin.")
                             else applyUserUpdate targetUid req mPassHash now
@@ -545,10 +567,12 @@ applyUserUpdate targetUid req mPassHash now = do
                         , (\h -> UserPassword =. Just h) <$> mPassHash
                         , (\v -> UserJobTitle =. nonEmptyTrim (Just v)) <$> uurJobTitle req
                         , (\v -> UserPhone =. nonEmptyTrim (Just v)) <$> uurPhone req
-                        , (\rid -> UserRoleId =. toSqlKey rid) <$> uurRoleId req
                         , (\mCid -> UserCompanyId =. (toSqlKey <$> mCid)) <$> uurCompanyId req
                         , (UserIsActive =.) <$> uurIsActive req
                         ]
+            forM_ (uurRoleIds req) $ \ids -> do
+                deleteWhere [MembershipUserId ==. targetUid]
+                insertMany_ [Membership targetUid (toSqlKey rid) | rid <- ordNub ids]
             update targetUid (updates ++ [UserUpdatedAt =. now])
             case (uurSiteLocationIds req, uurPrimarySiteLocationId req) of
                 (Just siteIds, primary) -> replaceUserSites targetUid siteIds primary
@@ -563,6 +587,8 @@ getApiAdminRolesR :: Handler Value
 getApiAdminRolesR = do
     void $ requirePermission Perm.manageAccounts
     (rolesVal, permsVal) <- runDB $ do
+        scopes <- selectList [] []
+        let scopeMap = Map.fromList [(inventoryScopeRoleId v, inventoryScopeScope v) | Entity _ v <- scopes]
         roleEnts <- selectList [] [Asc RoleId]
         permEnts <- selectList [] [Asc PermissionId]
         rpEnts <- selectList [] []
@@ -579,6 +605,7 @@ getApiAdminRolesR = do
                     , "code" .= roleCode r
                     , "name" .= roleName r
                     , "description" .= roleDescription r
+                    , "scope" .= Map.lookup rid scopeMap
                     , "isSystem" .= roleIsSystem r
                     , "permissionCodes" .= ordNub (fromMaybe [] (Map.lookup rid rolePermMap))
                     ]
@@ -602,8 +629,14 @@ getApiAdminRolesR = do
 
 patchApiAdminRolePermissionsR :: RoleId -> Handler Value
 patchApiAdminRolePermissionsR rid = do
-    void $ requirePermission Perm.manageAccounts
+    ctx <- requirePermission Perm.manageAccounts
     req <- requireCheckJsonBody :: Handler UpdateRolePermsReq
+    unless
+        ( all (`elem` ["personal", "sites", "company", "all"]) (urpScope req)
+            && any ((== Defaults.adminRoleCode) . roleCode . entityVal) (acRole ctx)
+            && not (acImpersonating ctx)
+        )
+        $ permissionDenied "Invalid permission or scope"
 
     res <- runDB $ do
         mRole <- get rid
@@ -614,6 +647,7 @@ patchApiAdminRolePermissionsR rid = do
                     then return $ Left (status400, "Admin role must retain " <> Perm.manageAccounts <> " permission.")
                     else do
                         permEnts <- selectList [PermissionCode <-. urpPermissionCodes req] []
+                        forM_ (urpScope req) $ \scope -> void $ upsert (InventoryScope rid scope) [InventoryScopeScope =. scope]
                         deleteWhere [RolePermissionRoleId ==. rid]
                         forM_ permEnts $ \(Entity pid _) ->
                             void $ insertBy (RolePermission rid pid)
@@ -655,7 +689,8 @@ postApiAdminImpersonateR = do
                 $ object
                     ["errors" .= (["Cannot impersonate an inactive user account."] :: [Text])]
 
-            targetPermissions <- runDB $ loadRolePermissionCodes (userRoleId targetUser)
+            targetPermissions <-
+                runDB $ loadRoles targetUid >>= fmap Set.unions . mapM (loadRolePermissionCodes . entityKey)
             unless (targetPermissions `Set.isSubsetOf` acActorPermissions ctx)
                 $ sendStatusJSON status403
                 $ object ["errors" .= (["Cannot impersonate an account with permissions you do not have."] :: [Text])]
@@ -787,6 +822,7 @@ loadSingleSiteLocation sid = do
 loadAllUsersRich :: DB [Value]
 loadAllUsersRich = do
     users <- selectList [] [Asc UserLastName, Asc UserFirstName, Asc UserId]
+    members <- membershipMap
     roleMap <- entityMap <$> selectList [] []
     compMap <- entityMap <$> selectList [] []
     siteMap <- entityMap <$> selectList [] []
@@ -797,7 +833,7 @@ loadAllUsersRich = do
                 [ (userSiteLocationUserId l, [l])
                 | Entity _ l <- links
                 ]
-    return $ map (\u -> userRichJson u roleMap compMap siteMap linkMap) users
+    return $ map (\u -> userRichJson members u roleMap compMap siteMap linkMap) users
 
 loadSingleUserRich :: UserId -> DB (Maybe Value)
 loadSingleUserRich uid = do
@@ -805,23 +841,26 @@ loadSingleUserRich uid = do
     case mUser of
         Nothing -> return Nothing
         Just u -> do
+            members <- membershipMap
             roleMap <- entityMap <$> selectList [] []
             compMap <- entityMap <$> selectList [] []
             siteMap <- entityMap <$> selectList [] []
             links <-
                 selectList [UserSiteLocationUserId ==. uid] [Desc UserSiteLocationIsPrimary, Asc UserSiteLocationId]
             let linkMap = Map.singleton uid (map entityVal links)
-            return $ Just $ userRichJson (Entity uid u) roleMap compMap siteMap linkMap
+            return $ Just $ userRichJson members (Entity uid u) roleMap compMap siteMap linkMap
 
 userRichJson ::
+    Map UserId [RoleId] ->
     Entity User ->
     Map RoleId Role ->
     Map CompanyId Company ->
     Map SiteLocationId SiteLocation ->
     Map UserId [UserSiteLocation] ->
     Value
-userRichJson (Entity uid u) roleMap compMap siteMap linkMap =
-    let mRole = Map.lookup (userRoleId u) roleMap
+userRichJson members (Entity uid u) roleMap compMap siteMap linkMap =
+    let ids = Map.findWithDefault [] uid members
+        mRole = headMay ids >>= (\rid -> Map.lookup rid roleMap)
         mComp = userCompanyId u >>= (`Map.lookup` compMap)
         uLinks = fromMaybe [] (Map.lookup uid linkMap)
         sitesJson =
@@ -847,7 +886,8 @@ userRichJson (Entity uid u) roleMap compMap siteMap linkMap =
             , "name" .= formatFullName u
             , "jobTitle" .= userJobTitle u
             , "phone" .= userPhone u
-            , "roleId" .= fromSqlKey (userRoleId u)
+            , "roleId" .= headMay ids
+            , "roleIds" .= ids
             , "roleCode" .= fmap roleCode mRole
             , "roleName" .= fmap roleName mRole
             , "companyId" .= (fromSqlKey <$> userCompanyId u)
@@ -933,3 +973,20 @@ nonEmptyTrim Nothing = Nothing
 nonEmptyTrim (Just t) =
     let s = T.strip t
      in if T.null s then Nothing else Just s
+
+grantable :: AuthContext -> [Int64] -> DB (Maybe ())
+grantable ctx ids = do
+    roles <- selectList [RoleId <-. map toSqlKey ids] []
+    perms <- Set.unions <$> mapM (loadRolePermissionCodes . entityKey) roles
+    let admin = any ((== Defaults.adminRoleCode) . roleCode . entityVal) (acRole ctx)
+        scoped = any (T.isPrefixOf "inventory.") perms
+    pure
+        $ if not (null ids)
+            && (admin || not scoped)
+            && length roles
+            == length (ordNub ids)
+            && perms
+            `Set.isSubsetOf` acPermissions ctx
+            && not (acImpersonating ctx)
+            then Just ()
+            else Nothing

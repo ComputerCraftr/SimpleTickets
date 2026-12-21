@@ -11,7 +11,7 @@ interface User {
     firstName: string;
     lastName: string;
     email: string;
-    roleId: number;
+    roleIds: number[];
     companyId: number | null;
     phone: string | null;
     jobTitle: string | null;
@@ -20,6 +20,7 @@ interface User {
     isActive: boolean;
 }
 interface Role {
+    scope: string;
     id: number;
     name: string;
     permissionCodes: string[];
@@ -91,7 +92,7 @@ const firstName = ref("");
 const lastName = ref("");
 const email = ref("");
 const password = ref("");
-const roleId = ref("");
+const roleIds = ref<number[]>([]);
 const createCompanyId = ref<number | null>(null);
 const createSiteIds = ref<number[]>([]);
 const createPrimarySiteId = ref<number | null>(null);
@@ -244,7 +245,7 @@ async function create() {
                 lastName: lastName.value,
                 email: email.value,
                 password: password.value,
-                roleId: Number(roleId.value),
+                roleIds: roleIds.value,
                 companyId: createCompanyId.value,
                 siteLocationIds: createSiteIds.value,
                 primarySiteLocationId:
@@ -258,7 +259,8 @@ async function create() {
         });
         createCompanyId.value = createPrimarySiteId.value = null;
         createSiteIds.value = [];
-        createJobTitle.value = createPhone.value = roleId.value = "";
+        createJobTitle.value = createPhone.value = "";
+        roleIds.value = [];
         firstName.value = lastName.value = email.value = password.value = "";
         await load();
     } catch (e) {
@@ -274,7 +276,7 @@ async function saveUser(user: User) {
                 firstName: user.firstName,
                 lastName: user.lastName,
                 email: user.email,
-                roleId: user.roleId,
+                roleIds: user.roleIds,
                 companyId: user.companyId,
                 phone: user.phone,
                 jobTitle: user.jobTitle,
@@ -312,7 +314,7 @@ async function saveRole(role: Role) {
     try {
         await requestJson(`/api/admin/roles/${role.id}/permissions`, {
             method: "PATCH",
-            body: JSON.stringify({ permissionCodes: role.permissionCodes }),
+            body: JSON.stringify({ scope: role.scope, permissionCodes: role.permissionCodes }),
         });
         await load();
     } catch (e) {
@@ -476,10 +478,9 @@ onMounted(load);
                         autocomplete="new-password"
                 /></label>
                 <label
-                    >Role
-                    <select v-model="roleId" required>
-                        <option value="">Select a role</option>
-                        <option v-for="role in roles" :key="role.id" :value="String(role.id)">
+                    >Roles
+                    <select v-model="roleIds" multiple required>
+                        <option v-for="role in roles" :key="role.id" :value="role.id">
                             {{ role.name }}
                         </option>
                     </select></label
@@ -537,8 +538,8 @@ onMounted(load);
                                 >Email <input v-model="user.email" type="email" required
                             /></label>
                             <label
-                                >Role
-                                <select v-model="user.roleId">
+                                >Roles
+                                <select v-model="user.roleIds" multiple required>
                                     <option v-for="role in roles" :key="role.id" :value="role.id">
                                         {{ role.name }}
                                     </option>
@@ -630,6 +631,14 @@ onMounted(load);
             >
                 <fieldset>
                     <legend>{{ role.name }}</legend>
+                    <label
+                        >Inventory scope<select v-model="role.scope">
+                            <option value="personal">Assigned to me</option>
+                            <option value="sites">Assigned sites</option>
+                            <option value="company">Company</option>
+                            <option value="all">All companies</option>
+                        </select></label
+                    >
                     <label v-for="permission in permissions" :key="permission.code" class="block">
                         <input
                             v-model="role.permissionCodes"

@@ -142,20 +142,23 @@ getApiMetaR = do
         sites <- selectList [SiteLocationIsActive ==. True] [Asc SiteLocationName, Asc SiteLocationId]
         comps <- selectList [] [Asc CompanyName, Asc CompanyId]
         addrs <- selectList [] []
+        members <- membershipMap
         roles <- selectList [] []
         users <- selectList [UserIsActive ==. True] [Asc UserLastName, Asc UserFirstName, Asc UserId]
 
         let compMap = Map.fromList [(entityKey c, entityVal c) | c <- comps]
             addrMap = Map.fromList [(entityKey a, entityVal a) | a <- addrs]
             roleMap = Map.fromList [(entityKey r, entityVal r) | r <- roles]
-            isCustomerUser u = fmap roleCode (Map.lookup (userRoleId u) roleMap) == Just Defaults.customerRoleCode
-            staffUsers = filter (not . isCustomerUser . entityVal) users
-            custUsers = if canSeeCustomers then filter (isCustomerUser . entityVal) users else []
-
+            codes u =
+                mapMaybe
+                    (fmap roleCode . (\k -> Map.lookup k roleMap))
+                    (Map.findWithDefault [] (entityKey u) members)
+            staffUsers = filter (any (\c -> c `elem` Defaults.staffRoleCodes) . codes) users
+            custUsers = if canSeeCustomers then filter (elem Defaults.customerRoleCode . codes) users else []
             sJson = map (\s -> siteLocationRichJson s compMap addrMap) sites
             cJson = map (\c -> companyMetaJson c addrMap) comps
-            aJson = map (\u -> userLookupJson u roleMap compMap) staffUsers
-            uJson = map (\u -> userLookupJson u roleMap compMap) custUsers
+            aJson = map (\u -> userLookupJson roleMap u members compMap) staffUsers
+            uJson = map (\u -> userLookupJson roleMap u members compMap) custUsers
 
         return (ss, ps, ts, srcs, ibs, tts, sJson, cJson, aJson, uJson)
 
@@ -181,10 +184,15 @@ getApiCustomersR = do
         case mCustRole of
             Nothing -> return []
             Just (Entity custRid _) -> do
-                roleMap <- entityMap <$> selectList [] []
+                roles <- entityMap <$> selectList [] []
+                roleMap <- membershipMap
                 compMap <- entityMap <$> selectList [] []
-                users <- selectList [UserRoleId ==. custRid] [Asc UserLastName, Asc UserFirstName, Asc UserId]
-                return $ map (\u -> userLookupJson u roleMap compMap) users
+                links <- selectList [MembershipRoleId ==. custRid] []
+                users <-
+                    selectList
+                        [UserId <-. map (membershipUserId . entityVal) links]
+                        [Asc UserLastName, Asc UserFirstName, Asc UserId]
+                return $ map (\u -> userLookupJson roles u roleMap compMap) users
     returnJson $ object ["items" .= items]
 
 postApiCustomersR :: Handler Value
@@ -209,8 +217,9 @@ postApiCustomersR = do
                 case mCustRole of
                     Nothing -> return $ Left (status400, "Customer role is not configured.")
                     Just (Entity custRid _) -> do
-                        ent@(Entity uid _) <-
-                            insertEntity
+                        uid <-
+                            insertAccount
+                                [custRid]
                                 User
                                     { userIdent = emailClean
                                     , userEmail = emailClean
@@ -221,7 +230,6 @@ postApiCustomersR = do
                                     , userMobile = Nothing
                                     , userAvatarUrl = Nothing
                                     , userPassword = Nothing
-                                    , userRoleId = custRid
                                     , userCompanyId = toSqlKey <$> ccurCompanyId req
                                     , userAddressId = Nothing
                                     , userIsActive = True
@@ -235,9 +243,11 @@ postApiCustomersR = do
                             when (isJust mS)
                                 $ void
                                 $ insertBy (UserSiteLocation uid sk (idx == 0))
-                        roleMap <- entityMap <$> selectList [] []
+                        roles <- entityMap <$> selectList [] []
+                        roleMap <- membershipMap
                         compMap <- entityMap <$> selectList [] []
-                        return $ Right (userLookupJson ent roleMap compMap)
+                        ent <- getJustEntity uid
+                        return $ Right (userLookupJson roles ent roleMap compMap)
 
     case res of
         Left (st, errMsg) -> sendStatusJSON st $ object ["errors" .= ([errMsg] :: [Text])]
@@ -365,8 +375,9 @@ threadTypeJson (Entity k v) =
         , "isDefaultVisible" .= threadTypeIsDefaultVisible v
         ]
 
-userLookupJson :: Entity User -> Map RoleId Role -> Map CompanyId Company -> Value
-userLookupJson (Entity k v) roleMap compMap =
+userLookupJson ::
+    Map RoleId Role -> Entity User -> Map UserId [RoleId] -> Map CompanyId Company -> Value
+userLookupJson roles (Entity k v) roleMap compMap =
     object
         [ "id" .= fromSqlKey k
         , "name" .= formatFullName v
@@ -374,8 +385,8 @@ userLookupJson (Entity k v) roleMap compMap =
         , "lastName" .= userLastName v
         , "email" .= userEmail v
         , "jobTitle" .= userJobTitle v
-        , "role" .= fmap roleName (Map.lookup (userRoleId v) roleMap)
-        , "roleCode" .= fmap roleCode (Map.lookup (userRoleId v) roleMap)
+        , "roleIds" .= Map.lookup k roleMap
+        , "roleCode" .= fmap roleCode (Map.lookup k roleMap >>= headMay >>= (\rid -> Map.lookup rid roles))
         , "companyId" .= (fromSqlKey <$> userCompanyId v)
         , "companyName" .= fmap companyName (userCompanyId v >>= (`Map.lookup` compMap))
         ]

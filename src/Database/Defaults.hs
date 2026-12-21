@@ -11,6 +11,9 @@ customerRoleCode = "customer"
 adminRoleCode :: Text
 adminRoleCode = "admin"
 
+staffRoleCodes :: [Text]
+staffRoleCodes = ["agent", "supervisor", adminRoleCode]
+
 primaryCompanyName :: Text
 primaryCompanyName = "SimpleTickets HQ"
 

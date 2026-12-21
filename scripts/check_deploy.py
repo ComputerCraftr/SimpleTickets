@@ -55,7 +55,13 @@ def main() -> None:
             raise RuntimeError(result.stderr)
         return result.stdout.strip()
 
-    def query(sql: str, *, app: bool = False, failure: str | None = None) -> str:
+    def query(
+        sql: str,
+        *,
+        app: bool = False,
+        failure: str | None = None,
+        database: str | None = None,
+    ) -> str:
         role = "simpletickets_app" if app else env["POSTGRES_USER"]
         host = ["-h", "127.0.0.1"] if app else []
         return compose(
@@ -72,7 +78,7 @@ def main() -> None:
             "-U",
             role,
             "-d",
-            env["POSTGRES_DB"],
+            database or env["POSTGRES_DB"],
             "-c",
             sql,
             failure=failure,
@@ -103,6 +109,105 @@ def main() -> None:
             )
             query(drop)
         compose(*DEPLOY, "migrate")
+        # PostgreSQL retains a dropped column slot even after the column disappears.
+        assert (
+            query(
+                """select count(*) from pg_attribute
+               where attrelid = '"user"'::regclass and (attisdropped or attname = 'role_id')"""
+            )
+            == "0"
+        )
+        # A second disposable database starts with the immutable version 1 schema.
+        upgrade = "simpletickets_upgrade"
+        query(f"CREATE DATABASE {upgrade}")
+        query(
+            "GRANT USAGE, CREATE ON SCHEMA public TO simpletickets_schema_owner",
+            database=upgrade,
+        )
+        query("GRANT USAGE ON SCHEMA public TO simpletickets_app", database=upgrade)
+        compose(
+            "-f",
+            "docker-compose.deploy.yml",
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "-e",
+            f"PGDATABASE={upgrade}",
+            "--entrypoint",
+            "psql",
+            "migrate",
+            "-X",
+            "-w",
+            "-1",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "SET ROLE simpletickets_schema_owner",
+            "-f",
+            "/release/sql/migrations/001_baseline.sql",
+        )
+        query(
+            "INSERT INTO role(code,name) VALUES ('customer','Customer'),('agent','Agent')",
+            app=True,
+            database=upgrade,
+        )
+        query(
+            "INSERT INTO \"user\"(ident,email,first_name,last_name,role_id) VALUES ('old','old@example.test','Old','User',1)",
+            app=True,
+            database=upgrade,
+        )
+        query(
+            "INSERT INTO ticket(subject) VALUES ('history')", app=True, database=upgrade
+        )
+        query(
+            "INSERT INTO ticket_thread(ticket_id,body,created_by_user_id) VALUES (1,'historic',1)",
+            app=True,
+            database=upgrade,
+        )
+        compose(*DEPLOY[:-1], "-e", f"PGDATABASE={upgrade}", "migrate")
+        assert (
+            query("SELECT user_id,role_id FROM membership", app=True, database=upgrade)
+            == "1|1"
+        )
+        assert (
+            query(
+                "SELECT body,author_role FROM ticket_thread", app=True, database=upgrade
+            )
+            == "historic|1"
+        )
+        query(
+            "INSERT INTO membership(user_id,role_id) VALUES (1,2)",
+            app=True,
+            database=upgrade,
+        )
+        assert (
+            query(
+                "SELECT count(*) FROM membership WHERE user_id=1",
+                app=True,
+                database=upgrade,
+            )
+            == "2"
+        )
+        compose(*DEPLOY[:-1], "-e", f"PGDATABASE={upgrade}", "migrate")
+        assert (
+            query(
+                "SELECT count(*) FROM membership WHERE user_id=1",
+                app=True,
+                database=upgrade,
+            )
+            == "2"
+        )
+        # Compare actual catalog definitions and application grants across paths.
+        catalogs = (
+            "SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,2",
+            "SELECT conrelid::regclass,conname,pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace='public'::regnamespace ORDER BY 1,2",
+            "select indexname,indexdef from pg_indexes where schemaname='public' order by 1",
+            "select relname,has_sequence_privilege('simpletickets_app',oid,'usage') from pg_class where relkind='S' and relnamespace='public'::regnamespace order by 1",
+            "SELECT table_name,privilege_type FROM information_schema.role_table_grants WHERE table_schema='public' AND grantee='simpletickets_app' ORDER BY 1,2",
+        )
+        for catalog in catalogs:
+            assert query(catalog) == query(catalog, database=upgrade), catalog
         query("INSERT INTO ticket_source(name) VALUES ('release sentinel')", app=True)
         password_query = (
             "SELECT rolpassword FROM pg_authid WHERE rolname='simpletickets_app'"
@@ -117,22 +222,30 @@ def main() -> None:
             )
             == "1"
         )
-        assert query("SELECT version FROM schema_migrations", app=True) == "1"
+        assert (
+            query("SELECT version FROM schema_migrations ORDER BY version", app=True)
+            == "1\n2"
+        )
         for statement in (
             "CREATE TABLE forbidden(id integer)",
             "CREATE TEMP TABLE forbidden(id integer)",
             "ALTER TABLE ticket ADD COLUMN forbidden integer",
-            "UPDATE schema_migrations SET version=2",
+            "UPDATE schema_migrations SET version=3 WHERE version=2",
             "ALTER TABLE schema_migrations ADD COLUMN forbidden integer",
+            "DELETE FROM asset_event",
+            "UPDATE asset_snapshot SET cost=0",
             "SET ROLE simpletickets_schema_owner",
             "SET ROLE simpletickets_deploy",
         ):
             query(statement, app=True, failure="ERROR:")
-        query("UPDATE schema_migrations SET version=2")
+        query("UPDATE schema_migrations SET version=3 WHERE version=2")
         compose(
             *DEPLOY, "migrate", failure="Unexpected SimpleTickets migration version"
         )
-        assert query("SELECT version FROM schema_migrations", app=True) == "2"
+        assert (
+            query("SELECT version FROM schema_migrations ORDER BY version", app=True)
+            == "1\n3"
+        )
         print(
             "Explicit provisioning, migrations, rerun and restricted-role checks passed"
         )

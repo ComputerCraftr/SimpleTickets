@@ -4,6 +4,7 @@ export interface AuthSession {
     authenticated: boolean;
     impersonating?: boolean;
     permissions?: string[];
+    roles?: { id: number; code: string; name: string }[];
     user?: { id?: number; name?: string; email?: string; roleCode?: string };
 }
 const session = ref<AuthSession>({ authenticated: false });

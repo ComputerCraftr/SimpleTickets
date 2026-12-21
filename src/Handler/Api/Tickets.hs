@@ -157,7 +157,8 @@ postApiTicketsR = do
                                                 Nothing -> return (Just effectiveUid)
                                                 Just (Entity custRid _) ->
                                                     Just
-                                                        <$> insert
+                                                        <$> insertAccount
+                                                            [custRid]
                                                             User
                                                                 { userIdent = em
                                                                 , userEmail = em
@@ -168,7 +169,6 @@ postApiTicketsR = do
                                                                 , userMobile = Nothing
                                                                 , userAvatarUrl = Nothing
                                                                 , userPassword = Nothing
-                                                                , userRoleId = custRid
                                                                 , userCompanyId = toSqlKey <$> ctrCompanyId req
                                                                 , userAddressId = Nothing
                                                                 , userIsActive = True
@@ -244,6 +244,7 @@ postApiTicketsR = do
             Nothing -> return ()
             Just bodyTxt -> do
                 msgTypeId <- fmap entityKey <$> getBy (UniqueThreadTypeName Defaults.messageThread)
+                authors <- loadRoles (fromMaybe effectiveUid resolvedRequesterId)
                 threadId <-
                     insert
                         TicketThread
@@ -253,6 +254,7 @@ postApiTicketsR = do
                             , ticketThreadStatusId = resolvedStatusId
                             , ticketThreadAssignedToId = assignedId
                             , ticketThreadCreatedByUserId = resolvedRequesterId <|> Just effectiveUid
+                            , ticketThreadAuthorRole = ticketAuthor False authors
                             , ticketThreadCreatedAt = createdTime
                             , ticketThreadUpdatedAt = createdTime
                             }
@@ -339,6 +341,7 @@ patchApiTicketR ticketId = do
                                     , ticketThreadStatusId = Just (toSqlKey newSid)
                                     , ticketThreadAssignedToId = ticketAssignedToId existing
                                     , ticketThreadCreatedByUserId = Nothing
+                                    , ticketThreadAuthorRole = Nothing
                                     , ticketThreadCreatedAt = now
                                     , ticketThreadUpdatedAt = now
                                     }
@@ -416,6 +419,7 @@ postApiTicketThreadsR ticketId = do
                             , ticketThreadStatusId = statusKey
                             , ticketThreadAssignedToId = assignedKey
                             , ticketThreadCreatedByUserId = Just effectiveUid
+                            , ticketThreadAuthorRole = ticketAuthor canManage (acRole ctx)
                             , ticketThreadCreatedAt = now
                             , ticketThreadUpdatedAt = now
                             }
@@ -703,7 +707,7 @@ toThreadDto threadTypeMap statusMap roleMap userMap attMap (Entity k th) =
         mUser = ticketThreadCreatedByUserId th >>= (`Map.lookup` userMap)
         (aType, aName, aEmail, aRole) = case (mUser, isVis) of
             (Just u, _) ->
-                let mR = Map.lookup (userRoleId u) roleMap
+                let mR = ticketThreadAuthorRole th >>= (\rid -> Map.lookup rid roleMap)
                     rCode = fmap roleCode mR
                     rName = fmap roleName mR
                     kind = if rCode == Just Defaults.customerRoleCode then "customer" else "agent"
@@ -762,3 +766,12 @@ parseOptionalDay field (Just txt) =
             sendStatusJSON status400
                 $ object
                     ["errors" .= ([field <> " must be formatted as YYYY-MM-DD."] :: [Text])]
+
+-- Keep the capacity used for this message even when a membership changes.
+ticketAuthor :: Bool -> [Entity Role] -> Maybe RoleId
+ticketAuthor staff roles =
+    let eligible role =
+            if staff
+                then roleCode role `elem` Defaults.staffRoleCodes
+                else roleCode role == Defaults.customerRoleCode
+     in entityKey <$> (find (eligible . entityVal) roles <|> headMay roles)

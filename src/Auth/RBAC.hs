@@ -17,6 +17,8 @@ module Auth.RBAC (
     requireActorPermission,
     hasPerm,
     loadRolePermissionCodes,
+    loadRoles,
+    membershipMap,
     authSessionJson,
     formatFullName,
 ) where
@@ -39,10 +41,10 @@ sessionImpersonateLogKey = "_st_impersonate_log_id"
 
 data AuthContext = AuthContext
     { acActor :: Entity User
-    , acActorRole :: Maybe (Entity Role)
+    , acActorRole :: [Entity Role]
     , acActorPermissions :: Set Text
     , acEffective :: Entity User
-    , acRole :: Maybe (Entity Role)
+    , acRole :: [Entity Role]
     , acPermissions :: Set Text
     , acCompany :: Maybe (Entity Company)
     , acSiteLocations :: [(Entity SiteLocation, Bool)]
@@ -171,16 +173,15 @@ loadUserAuthBundle ::
     UserId ->
     DB
         ( Maybe
-            (Entity User, Maybe (Entity Role), Set Text, Maybe (Entity Company), [(Entity SiteLocation, Bool)])
+            (Entity User, [Entity Role], Set Text, Maybe (Entity Company), [(Entity SiteLocation, Bool)])
         )
 loadUserAuthBundle uid = do
     mUser <- get uid
     case mUser of
         Nothing -> return Nothing
         Just u -> do
-            let roleId = userRoleId u
-            mRole <- get roleId
-            perms <- loadRolePermissionCodes roleId
+            roles <- loadRoles uid
+            perms <- Set.unions <$> mapM (loadRolePermissionCodes . entityKey) roles
             mComp <- case userCompanyId u of
                 Nothing -> return Nothing
                 Just cid -> fmap (Entity cid) <$> get cid
@@ -197,7 +198,7 @@ loadUserAuthBundle uid = do
                                 (Map.lookup (userSiteLocationSiteLocationId lnk) siteMap)
                         )
                         siteLinks
-            return $ Just (Entity uid u, Entity roleId <$> mRole, perms, mComp, sites)
+            return $ Just (Entity uid u, roles, perms, mComp, sites)
 
 loadRolePermissionCodes :: RoleId -> DB (Set Text)
 loadRolePermissionCodes rid = do
@@ -216,27 +217,29 @@ authSessionJson AuthContext{..} =
         , "impersonating" .= acImpersonating
         , "actor" .= userSummaryJson acActor acActorRole
         , "user" .= userSummaryJson acEffective acRole
-        , "role" .= fmap roleSummaryJson acRole
+        , "role" .= fmap roleSummaryJson (headMay acRole)
+        , "roles" .= map roleSummaryJson acRole
         , "permissions" .= Set.toList acPermissions
         , "company" .= fmap companySummaryJson acCompany
         , "siteLocations" .= map siteLinkJson acSiteLocations
         ]
 
-userSummaryJson :: Entity User -> Maybe (Entity Role) -> Value
-userSummaryJson (Entity uid u) mRole =
-    object
-        [ "id" .= fromSqlKey uid
-        , "email" .= userEmail u
-        , "firstName" .= userFirstName u
-        , "lastName" .= userLastName u
-        , "name" .= formatFullName u
-        , "jobTitle" .= userJobTitle u
-        , "phone" .= userPhone u
-        , "companyId" .= (fromSqlKey <$> userCompanyId u)
-        , "roleCode" .= fmap (roleCode . entityVal) mRole
-        , "roleName" .= fmap (roleName . entityVal) mRole
-        , "isActive" .= userIsActive u
-        ]
+userSummaryJson :: Entity User -> [Entity Role] -> Value
+userSummaryJson (Entity uid u) roles =
+    let mRole = headMay roles
+     in object
+            [ "id" .= fromSqlKey uid
+            , "email" .= userEmail u
+            , "firstName" .= userFirstName u
+            , "lastName" .= userLastName u
+            , "name" .= formatFullName u
+            , "jobTitle" .= userJobTitle u
+            , "phone" .= userPhone u
+            , "companyId" .= (fromSqlKey <$> userCompanyId u)
+            , "roleCode" .= fmap (roleCode . entityVal) mRole
+            , "roleName" .= fmap (roleName . entityVal) mRole
+            , "isActive" .= userIsActive u
+            ]
 
 roleSummaryJson :: Entity Role -> Value
 roleSummaryJson (Entity rid r) =
@@ -269,3 +272,13 @@ formatFullName :: User -> Text
 formatFullName u =
     let combined = T.strip (userFirstName u <> " " <> userLastName u)
      in if T.null combined then userEmail u else combined
+
+loadRoles :: UserId -> DB [Entity Role]
+loadRoles uid = do
+    links <- selectList [MembershipUserId ==. uid] []
+    selectList [RoleId <-. map (membershipRoleId . entityVal) links] [Asc RoleId]
+
+membershipMap :: DB (Map UserId [RoleId])
+membershipMap = do
+    links <- selectList [] [Desc MembershipRoleId]
+    pure $ Map.fromListWith (++) [(membershipUserId l, [membershipRoleId l]) | Entity _ l <- links]
