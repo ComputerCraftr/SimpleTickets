@@ -139,7 +139,9 @@ revision parameters = do
             , "company"
             , "site_location"
             , "\"user\""
-            , "membership"
+            , -- Passage of a grant boundary also invalidates a page/export,
+              -- even when no row has been updated since the summary.
+              "membership where id in (select id from current_membership)"
             , "role_permission"
             , "user_site_location"
             , "inventory_scope"

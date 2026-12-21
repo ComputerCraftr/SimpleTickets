@@ -428,6 +428,7 @@ postApiAdminUsersR = do
     passHash <- hashPasswordText passRaw
 
     res <- runDB $ do
+        ensureCurrentGrants ctx
         valid <-
             validateUserReferences (curCompanyId req) (curSiteLocationIds req) (curPrimarySiteLocationId req)
         unless valid
@@ -490,6 +491,7 @@ patchApiAdminUserR targetUid = do
     res <- runDB $ do
         rawExecute "LOCK TABLE membership IN SHARE ROW EXCLUSIVE MODE" []
         rawExecute "LOCK TABLE \"user\" IN SHARE ROW EXCLUSIVE MODE" []
+        ensureCurrentGrants ctx
         now <- liftIO getCurrentTime
         mExisting <-
             fmap entityVal
@@ -647,6 +649,7 @@ patchApiAdminRolePermissionsR rid = do
         $ permissionDenied "Invalid permission or scope"
 
     res <- runDB $ do
+        ensureCurrentGrants ctx
         mRole <- get rid
         case mRole of
             Nothing -> return $ Left (status404, "Role not found." :: Text)
@@ -700,23 +703,24 @@ postApiAdminImpersonateR = do
                 $ object
                     ["errors" .= (["Cannot impersonate an inactive user account."] :: [Text])]
 
-            targetPermissions <-
-                runDB $ loadRoles targetUid >>= fmap Set.unions . mapM (loadRolePermissionCodes . entityKey)
-            unless (targetPermissions `Set.isSubsetOf` acActorPermissions ctx)
-                $ sendStatusJSON status403
-                $ object ["errors" .= (["Cannot impersonate an account with permissions you do not have."] :: [Text])]
+            logId <- runDB $ do
+                ensureCurrentGrants ctx
+                targetPermissions <-
+                    loadRoles targetUid >>= fmap Set.unions . mapM (loadRolePermissionCodes . entityKey)
+                unless (targetPermissions `Set.isSubsetOf` acActorPermissions ctx)
+                    $ lift
+                    $ sendStatusJSON status403
+                    $ object ["errors" .= (["Cannot impersonate an account with permissions you do not have."] :: [Text])]
 
-            now <- liftIO getCurrentTime
-            logId <-
-                runDB
-                    $ insert
-                        ImpersonationLog
-                            { impersonationLogActorUserId = actorUid
-                            , impersonationLogTargetUserId = targetUid
-                            , impersonationLogReason = nonEmptyTrim (sirReason req)
-                            , impersonationLogStartedAt = now
-                            , impersonationLogEndedAt = Nothing
-                            }
+                now <- liftIO getCurrentTime
+                insert
+                    ImpersonationLog
+                        { impersonationLogActorUserId = actorUid
+                        , impersonationLogTargetUserId = targetUid
+                        , impersonationLogReason = nonEmptyTrim (sirReason req)
+                        , impersonationLogStartedAt = now
+                        , impersonationLogEndedAt = Nothing
+                        }
 
             setSession sessionImpersonateKey (tshow (fromSqlKey targetUid))
             setSession sessionImpersonateLogKey (tshow (fromSqlKey logId))

@@ -8,6 +8,7 @@
 !src/**/*.hs
 !sql/postgres_indexes.sql
 !sql/report.sql
+!sql/membership_rules.sql
 !config/settings.yml
 !config/models.persistentmodels
 !config/routes.yesodroutes

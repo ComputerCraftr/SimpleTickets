@@ -19,6 +19,7 @@ module Auth.RBAC (
     loadRolePermissionCodes,
     loadRoles,
     loadActiveMemberships,
+    ensureCurrentGrants,
     membershipMap,
     authSessionJson,
     formatFullName,
@@ -277,8 +278,27 @@ formatFullName u =
 loadActiveMemberships :: UserId -> DB [Entity Membership]
 loadActiveMemberships uid =
     rawSql
-        "select ?? from membership join current_membership cm on cm.id=membership.id where membership.user_id=? order by membership.id for share of membership"
+        "select ?? from current_membership as membership where membership.user_id=? order by membership.id for share of membership"
         [toPersistValue uid]
+
+-- Recheck the session inside the mutation transaction and hold its grants
+-- through commit. A grant can expire while a form or request is in flight.
+ensureCurrentGrants :: AuthContext -> ReaderT SqlBackend Handler ()
+ensureCurrentGrants AuthContext{..} = do
+    checkUser acActor acActorRole
+    when acImpersonating $ checkUser acEffective acRole
+  where
+    checkUser account roles = do
+        let uid = entityKey account
+        active <- loadActiveMemberships uid
+        user <- get uid
+        unless
+            ( maybe False userIsActive user
+                && Set.fromList (map entityKey roles)
+                == Set.fromList (map (membershipRoleId . entityVal) active)
+            )
+            $ lift
+            $ permissionDenied "Account access changed. Refresh and try again."
 
 loadRoles :: UserId -> DB [Entity Role]
 loadRoles uid = do

@@ -36,6 +36,7 @@
 -- Admin Accounts, Roles, Companies, Sites & Impersonation
 /api/admin/users                          ApiAdminUsersR           GET POST
 /api/admin/users/#UserId                  ApiAdminUserR            PATCH
+/api/admin/users/#UserId/memberships      ApiMembershipsR          GET
 /api/admin/roles                          ApiAdminRolesR           GET
 /api/admin/roles/#RoleId/permissions      ApiAdminRolePermissionsR PATCH
 /api/admin/site-locations                 ApiAdminSiteLocationsR   GET POST

@@ -89,14 +89,14 @@ Routine production startup runs neither deployment command. The web process uses
 
 The deployment overlay runs short-lived `psql` clients on the private database network. Use `provision` only for initial setup or intentional password rotation. It uses the bootstrap login to configure the application and deployment roles. To rotate credentials, update the corresponding secrets, rerun `provision` and recreate web if its password changed. Keep deployment credentials out of the web environment.
 
-For each release, back up the database, review [the versioned SQL](sql/migrations) and rehearse on a disposable database. Stop old writers before upgrading. Version 2 removes the single-role column and version 3 permanently drops legacy avatar URLs. Use the same Compose project and healthy database. Rebuild the web and NGINX images for the new release before restarting services.
+For each release, back up the database, review [the versioned SQL](sql/migrations) and rehearse on a disposable database. Stop old writers before upgrading. Version 2 removes the single-role column, version 3 permanently drops legacy avatar URLs and version 4 introduces dated role grants. Use the same Compose project and healthy database. Rebuild the web and NGINX images for the new release before restarting services.
 
 ```bash
 docker compose -f docker-compose.prod.yml -f docker-compose.deploy.yml run --rm --no-deps migrate
 docker compose -f docker-compose.prod.yml up -d --wait
 ```
 
-Fresh databases use [the current bootstrap](sql/migrations/current_baseline.sql) and the shared inventory and avatar migrations. Version 1 upgrades validate account memberships and ticket history before dropping the old role column. Both version 1 and version 2 installations then apply [the avatar migration](sql/migrations/003_avatar.sql). Legacy URLs are discarded without fetching them. Existing accounts start with initials. To roll back after a committed migration, restore a tested pre-upgrade backup and the matching application together.
+Fresh databases use [the current bootstrap](sql/migrations/current_baseline.sql) and the shared inventory, avatar and membership migrations. Version 1 upgrades validate account memberships and ticket history before dropping the old role column. Both version 1 and version 2 installations then apply [the avatar migration](sql/migrations/003_avatar.sql). Legacy URLs are discarded without fetching them. Existing accounts start with initials. [Version 4](sql/migrations/004_membership_history.sql) marks existing grants as imported at migration time. Earlier grant dates remain unknown. Review the [history rules](docs/inventory.md#read-history) before interpreting old records. To roll back after a committed migration, restore a tested pre-upgrade backup and the matching application together.
 
 The `simpletickets_deploy` login assumes the non-login schema owner for a single transaction under an advisory lock. Reapplying the current release preserves data and credentials. If the command fails, stop the rollout and inspect the error. An existing unversioned database requires a separately reviewed migration plan. Never mark it as applied by hand. Run `python3 scripts/check_deploy.py` to test the commands on an isolated PostgreSQL instance.
 

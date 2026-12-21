@@ -16,6 +16,7 @@ import Data.Time (addDays)
 import Database.Depreciation
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Handler.Api.Choices
+import Handler.Api.HistoryRange
 import Import
 import qualified Prelude as P
 
@@ -26,24 +27,39 @@ type InventoryDB = ReaderT SqlBackend Handler
 type Access = Text -> CompanyId -> Maybe SiteLocationId -> Maybe UserId -> Bool
 
 access :: AuthContext -> InventoryDB Access
-access ctx = do
+access ctx = fst <$> authorizedBy ctx
+
+type GrantFor = Text -> CompanyId -> Maybe SiteLocationId -> Maybe UserId -> Maybe MembershipId
+
+authorizedBy :: AuthContext -> InventoryDB (Access, GrantFor)
+authorizedBy ctx = do
     actor <- grants (acActor ctx) (acActorRole ctx)
     target <- if acImpersonating ctx then grants (acEffective ctx) (acRole ctx) else pure actor
-    pure $ \p c s u -> actor p c s u && target p c s u
+    let evidence p c s u = target p c s u >> actor p c s u
+    pure (\p c s u -> isJust (evidence p c s u), evidence)
   where
     grants (Entity uid user) roles = do
         links <- selectList [UserSiteLocationUserId ==. uid] []
-        rules <- forM roles $ \(Entity rid _) -> do
+        current <- loadActiveMemberships uid
+        let permitted = Set.fromList (map entityKey roles)
+        rules <- forM (filter ((`Set.member` permitted) . membershipRoleId . entityVal) current) $ \(Entity mid grant) -> do
+            let rid = membershipRoleId grant
             perms <- loadRolePermissionCodes rid
             scope <- fmap (inventoryScopeScope . entityVal) <$> getBy (UniqueScope rid)
             pure $ \p c s u ->
-                Set.member (Perm.inventory p) perms && case scope of
-                    Just "all" -> True
-                    Just "company" -> userCompanyId user == Just c
-                    Just "sites" -> maybe False (\sid -> any ((== sid) . userSiteLocationSiteLocationId . entityVal) links) s
-                    Just "personal" -> u == Just uid && userCompanyId user == Just c
-                    _ -> False
-        pure $ \p c s u -> any (\rule -> rule p c s u) rules
+                mid
+                    <$ guard
+                        ( Set.member (Perm.inventory p) perms && case scope of
+                            Just "all" -> True
+                            Just "company" -> userCompanyId user == Just c
+                            Just "sites" -> maybe False (\sid -> any ((== sid) . userSiteLocationSiteLocationId . entityVal) links) s
+                            Just "personal" -> u == Just uid && userCompanyId user == Just c
+                            _ -> False
+                        )
+        pure $ \p c s u -> headMay $ mapMaybe (\rule -> rule p c s u) rules
+
+requireGrant :: Maybe MembershipId -> InventoryDB MembershipId
+requireGrant = maybe (lift $ permissionDenied "Outside your inventory permissions") pure
 
 allowed :: Access -> Asset -> Text -> Bool
 allowed can a p = can p (assetCompanyId a) (Just $ assetSite a) (assetHolder a)
@@ -92,11 +108,12 @@ validateAssignment c sid holder = do
 events :: AssetId -> InventoryDB [AssetEvent]
 events aid = map entityVal <$> selectList [AssetEventAssetId ==. aid] [Asc AssetEventId]
 
-event :: AuthContext -> UTCTime -> Entity Asset -> Text -> Text -> AssetEvent
-event ctx now (Entity aid a) kind note =
+event :: AuthContext -> MembershipId -> UTCTime -> Entity Asset -> Text -> Text -> AssetEvent
+event ctx membership now (Entity aid a) kind note =
     AssetEvent
         aid
         (entityKey $ acActor ctx)
+        (Just membership)
         now
         (utctDay now)
         kind
@@ -111,7 +128,7 @@ event ctx now (Entity aid a) kind note =
 -- Role grants are evaluated inside the database before LIMIT and COUNT.
 scopeSql :: Text -> Text -> Text -> Text -> Text
 scopeSql permission company site holder =
-    "exists (select 1 from membership m join role_permission rp on rp.role_id=m.role_id "
+    "exists (select 1 from current_membership m join role_permission rp on rp.role_id=m.role_id "
         <> "join permission p on p.id=rp.permission_id join inventory_scope sc on sc.role_id=m.role_id "
         <> "join \"user\" u on u.id=m.user_id where m.user_id=? and p.code='"
         <> permission
@@ -369,6 +386,7 @@ getApiAssetR aid = do
 getApiAssetHistoryR :: AssetId -> Handler Value
 getApiAssetHistoryR aid = do
     ctx <- requirePermission (Perm.inventory "view")
+    range@(start, end) <- historyRange
     today <- utctDay <$> liftIO getCurrentTime
     runDB $ do
         can <- access ctx
@@ -376,7 +394,9 @@ getApiAssetHistoryR aid = do
         checkAccess (allowed can a "view")
         es <- events aid
         let money = allowed can a "cost"
-            b = valuation today es
+            cutoff = min today (fromMaybe today end)
+            b = valuation cutoff es
+            opening = start >>= (\d -> book <$> valuation (addDays (-1) d) es)
             month d =
                 object
                     [ "date" .= d
@@ -385,20 +405,36 @@ getApiAssetHistoryR aid = do
                     ]
             months = case b of
                 Nothing -> []
-                Just balance -> map month $ takeWhile (>= service balance) $ P.iterate previousMonth today
-        entries <- forM [e | e <- es, money || isNothing (assetEventCurrency e)] $ \e -> do
-            actor <- getJust (assetEventActor e)
-            site <- getJust (assetEventSite e)
-            holder <- traverse getJust (assetEventHolder e)
+                Just balance ->
+                    map month
+                        $ takeWhile (>= max (service balance) (fromMaybe (service balance) start))
+                        $ P.iterate previousMonth cutoff
+            visible =
+                [e | e <- es, containsDay range (assetEventEffective e), money || isNothing (assetEventCurrency e)]
+            mids = ordNub $ mapMaybe assetEventActorMembership visible
+            people = ordNub $ map assetEventActor visible ++ mapMaybe assetEventHolder visible
+        users <- selectList [UserId <-. people] []
+        sites <- selectList [SiteLocationId <-. ordNub (map assetEventSite visible)] []
+        memberships <- selectList [MembershipId <-. mids] []
+        let grantRoles = M.fromList [(mid, membershipRoleId m) | Entity mid m <- memberships]
+        roles <- selectList [RoleId <-. M.elems grantRoles] []
+        let names = M.fromList [(rid, roleName r) | Entity rid r <- roles]
+            personNames = M.fromList [(key, formatFullName u) | Entity key u <- users]
+            siteNames = M.fromList [(key, siteLocationName site) | Entity key site <- sites]
+        entries <- forM visible $ \e -> do
+            actor <- maybe (lift notFound) pure $ M.lookup (assetEventActor e) personNames
+            site <- maybe (lift notFound) pure $ M.lookup (assetEventSite e) siteNames
+            let holder = assetEventHolder e >>= (`M.lookup` personNames)
             pure
                 $ object
                     ( [ "date" .= assetEventEffective e
                       , "recorded" .= assetEventRecorded e
                       , "action" .= assetEventKind e
-                      , "actor" .= formatFullName actor
+                      , "actor" .= actor
+                      , "role" .= (assetEventActorMembership e >>= (`M.lookup` grantRoles) >>= (`M.lookup` names))
                       , "note" .= assetEventNote e
-                      , "site" .= siteLocationName site
-                      , "user" .= fmap formatFullName holder
+                      , "site" .= site
+                      , "user" .= holder
                       ]
                         ++ if money
                             then
@@ -415,6 +451,7 @@ getApiAssetHistoryR aid = do
                     ++ if money
                         then
                             [ "months" .= months
+                            , "opening" .= opening
                             , "book" .= fmap book b
                             , "depreciation" .= fmap (round . charged :: Balance -> Int64) b
                             , "currency" .= headMay (mapMaybe assetEventCurrency es)
@@ -428,10 +465,10 @@ postApiAssetsR = do
     o <- requireCheckJsonBody
     now <- liftIO getCurrentTime
     runDB $ do
-        can <- access ctx
+        (can, proof) <- authorizedBy ctx
         sid <- field o "site"
         c <- siteLocationCompanyId <$> assignmentSite sid
-        checkAccess (can "register" c (Just sid) Nothing)
+        membership <- requireGrant (proof "register" c (Just sid) Nothing)
         uid <- optionalField o "user"
         when (isJust uid) $ checkAccess (can "assign" c (Just sid) Nothing)
         validateHolder c uid
@@ -444,7 +481,7 @@ postApiAssetsR = do
         key <- insertUnique a
         aid <- maybe (lift $ invalidArgs ["This asset tag already exists in the company"]) pure key
         insert_
-            (event ctx now (Entity aid a) "register" name)
+            (event ctx membership now (Entity aid a) "register" name)
                 { assetEventLife = Just (assetCategoryLife cat)
                 , assetEventResidual = Just (assetCategoryResidual cat)
                 }
@@ -464,13 +501,18 @@ patchApiAssetR aid = do
     runDB $ do
         lockAsset aid
         now <- liftIO getCurrentTime
-        can <- access ctx
+        (can, proof) <- authorizedBy ctx
         ent@(Entity _ a) <- getJustEntity aid
         action <- label o "action"
+        transfer <- getBy (UniqueTransfer aid)
+        when (action == "accept" && isNothing transfer) $ lift $ invalidArgs ["No pending transfer"]
+        membership <- requireGrant $ case (action, transfer) of
+            ("accept", Just (Entity _ pending)) -> proof "transfer" (assetCompanyId a) (Just $ assetTransferDestination pending) Nothing
+            _ -> proof action (assetCompanyId a) (Just $ assetSite a) (assetHolder a)
         let ok = allowed can a
             c = assetCompanyId a
             today = utctDay now
-            record = event ctx now ent action
+            record = event ctx membership now ent action
             move sid uid = do
                 update aid [AssetSite =. sid, AssetHolder =. uid]
                 insert_
@@ -479,7 +521,6 @@ patchApiAssetR aid = do
                         , assetEventSite = sid
                         , assetEventHolder = uid
                         }
-        transfer <- getBy (UniqueTransfer aid)
         unless (action == "accept") $ checkAccess (ok action && ok "view")
         case action of
             "edit" -> do
@@ -589,7 +630,7 @@ postApiInventoryR = do
     ctx <- requirePermission (Perm.inventory "view")
     o <- requireCheckJsonBody
     runDB $ do
-        can <- access ctx
+        (can, proof) <- authorizedBy ctx
         c <- field o "company"
         company <- lockedCompany c
         ensure (isJust company) "Choose an existing company"
@@ -623,7 +664,8 @@ postApiInventoryR = do
                 if action == "settings"
                     then update cid [AssetCategoryLife =. l, AssetCategoryResidual =. r] >> done
                     else do
-                        checkAccess (ok "bulk" && ok "cost")
+                        membership <- requireGrant (proof "bulk" c Nothing Nothing)
+                        checkAccess (ok "cost")
                         ensure (action == "preview" || action == "bulk") "Unknown action"
                         ids <- ordNub <$> field o "ids"
                         ensure (not (null ids)) "Select assets"
@@ -636,7 +678,7 @@ postApiInventoryR = do
                             checkAccess (assetGroupRef a == cid)
                             es <- events aid
                             let change =
-                                    (event ctx now ent "settings" "Bulk update")
+                                    (event ctx membership now ent "settings" "Bulk update")
                                         { assetEventEffective = d
                                         , assetEventCurrency = headMay (mapMaybe assetEventCurrency es)
                                         , assetEventLife = Just l

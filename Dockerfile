@@ -47,7 +47,7 @@ ARG GHC_VERSION
 ARG BUILD_MODE=prod
 COPY --chown=33:33 app ./app
 COPY --chown=33:33 src ./src
-COPY --chown=33:33 sql/postgres_indexes.sql sql/report.sql ./sql/
+COPY --chown=33:33 sql/postgres_indexes.sql sql/report.sql sql/membership_rules.sql ./sql/
 COPY --chown=33:33 templates ./templates
 COPY --chown=33:33 config/settings.yml config/models.persistentmodels config/routes.yesodroutes config/favicon.ico config/robots.txt ./config/
 RUN --mount=type=cache,id=simpletickets-work-${TARGETARCH}-${GHC_VERSION}-${BUILD_MODE},target=/app/.stack-work,uid=33,gid=33,mode=0700,sharing=locked \

@@ -164,6 +164,7 @@ postApiTicketsR = do
     let createdTime = if canManage then fromMaybe now (ctrCreatedAt req) else now
 
     detail <- runDB $ do
+        ensureCurrentGrants ctx
         mapM_
             (uncurry validateReference)
             [ ("ticket_status", if canManage then ctrStatusId req else Nothing)
@@ -330,12 +331,10 @@ getApiTicketR ticketId = do
                 $ object
                     ["errors" .= (["Forbidden: you can only view your own tickets."] :: [Text])]
             (start, end) <- utcBounds <$> historyRange
-            mDetail <- runDB $ loadTicketDetail canViewAll ticketId
+            mDetail <- runDB $ loadTicketDetailBetween (start, end) canViewAll ticketId
             case mDetail of
                 Nothing -> sendStatusJSON status404 $ object ["errors" .= (["Ticket not found."] :: [Text])]
-                Just dto -> do
-                    let inRange thread = all (<= ttCreatedAt thread) start && all (> ttCreatedAt thread) end
-                    returnJson $ object ["data" .= dto{tdThreads = filter inRange (tdThreads dto)}]
+                Just dto -> returnJson $ object ["data" .= dto]
 
 patchApiTicketR :: TicketId -> Handler Value
 patchApiTicketR ticketId = do
@@ -344,6 +343,7 @@ patchApiTicketR ticketId = do
     now <- liftIO getCurrentTime
 
     mDetail <- runDB $ do
+        ensureCurrentGrants ctx
         mapM_
             (uncurry validateReference)
             [ ("ticket_status", utrStatusId req)
@@ -414,8 +414,9 @@ patchApiTicketR ticketId = do
 
 deleteApiTicketR :: TicketId -> Handler Value
 deleteApiTicketR ticketId = do
-    void $ requirePermission Perm.manageTickets
+    ctx <- requirePermission Perm.manageTickets
     existed <- runDB $ do
+        ensureCurrentGrants ctx
         mExisting <- get ticketId
         case mExisting of
             Nothing -> return False
@@ -457,6 +458,7 @@ postApiTicketThreadsR ticketId = do
 
             now <- liftIO getCurrentTime
             mResult <- runDB $ do
+                ensureCurrentGrants ctx
                 when canManage $ do
                     validateReference "thread_type" (cthrThreadTypeId req)
                     validateReference "ticket_status" (cthrStatusId req)
@@ -615,7 +617,11 @@ loadTicketSummaries tids = do
             ordered
 
 loadTicketDetail :: Bool -> TicketId -> DB (Maybe TicketDetailDto)
-loadTicketDetail includePrivateThreads tid = do
+loadTicketDetail = loadTicketDetailBetween (Nothing, Nothing)
+
+loadTicketDetailBetween ::
+    (Maybe UTCTime, Maybe UTCTime) -> Bool -> TicketId -> DB (Maybe TicketDetailDto)
+loadTicketDetailBetween (start, end) includePrivateThreads tid = do
     mTicket <- get tid
     case mTicket of
         Nothing -> return Nothing
@@ -633,7 +639,12 @@ loadTicketDetail includePrivateThreads tid = do
 
             tagEnts <- selectList [TicketTagTicketId ==. tid] [Asc TicketTagTag]
             threadEnts <-
-                selectList [TicketThreadTicketId ==. tid] [Asc TicketThreadCreatedAt, Asc TicketThreadId]
+                selectList
+                    ( [TicketThreadTicketId ==. tid]
+                        ++ maybe [] (\bound -> [TicketThreadCreatedAt >=. bound]) start
+                        ++ maybe [] (\bound -> [TicketThreadCreatedAt <. bound]) end
+                    )
+                    [Asc TicketThreadCreatedAt, Asc TicketThreadId]
 
             let threadIds = map entityKey threadEnts
             attEnts <-
@@ -797,7 +808,10 @@ toThreadDto threadTypeMap statusMap roleMap membershipRoles userMap attMap (Enti
                             >>= (\rid -> Map.lookup rid roleMap)
                     rCode = fmap roleCode mR
                     rName = fmap roleName mR
-                    kind = if rCode == Just Defaults.customerRoleCode then "customer" else "agent"
+                    kind = case rCode of
+                        Nothing -> "unknown"
+                        Just code | code == Defaults.customerRoleCode -> "customer"
+                        _ -> "agent"
                  in (kind, formatFullName u, Just (userEmail u), if kind == "agent" then rName else Nothing)
             (Nothing, False) -> ("system", "System", Nothing, Nothing)
             _ -> ("unknown", "System", Nothing, Nothing)

@@ -49,6 +49,7 @@ dependencies:
 extra-source-files:
 - sql/postgres_indexes.sql
 - sql/report.sql
+- sql/membership_rules.sql
 - sql/migrations/*.sql
 
 library:

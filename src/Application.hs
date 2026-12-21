@@ -28,7 +28,7 @@ import qualified Control.Exception as E
 import Control.Monad.Logger (LoggingT, NoLoggingT, liftLoc, runLoggingT, runNoLoggingT)
 import Data.Pool (destroyAllResources)
 import Database.Depreciation (snapshotJob)
-import Database.Indexes (ensureIndexes)
+import Database.Indexes (ensureIndexes, ensureMembershipRules)
 import Database.Persist.Postgresql (
     createPostgresqlPool,
     pgConnStr,
@@ -80,6 +80,7 @@ import Handler.Api.Auth
 import Handler.Api.Avatar
 import Handler.Api.Depreciation
 import Handler.Api.Inventory
+import Handler.Api.Memberships
 import Handler.Api.Meta
 import Handler.Api.Stats
 import Handler.Api.Tickets
@@ -110,7 +111,7 @@ makeFoundationWith initialize appSettings = do
                         (pgConnStr $ appDatabaseConf appSettings)
                         (pgPoolSize $ appDatabaseConf appSettings)
             prepareSchema = case schemaMode of
-                MigrateSchema -> runMigration migrateAll >> ensureIndexes
+                MigrateSchema -> runMigration migrateAll >> ensureIndexes >> ensureMembershipRules
                 VerifySchema -> requireProductionSchema
         E.bracketOnError createPool destroyAllResources $ \pool -> do
             runLoggingT (runSqlPool (prepareSchema >> initialize) pool) logFunc

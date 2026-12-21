@@ -22,6 +22,7 @@ spec = do
                 AssetEvent
                     (toSqlKey 1)
                     (toSqlKey 1)
+                    Nothing
                     (UTCTime jan 0)
                     jan
                     "value"
@@ -126,6 +127,18 @@ spec = do
             get (ApiAssetHistoryR aid)
             statusIs 200
             bodyContains "Dent"
+            bodyNotContains "\"role\":null"
+            get (ApiAssetHistoryR aid, [("start", "2025-01-02"), ("end", "2025-01-02")])
+            statusIs 200
+            bodyContains "\"items\":[]"
+            bodyContains "\"opening\":364000"
+            bodyContains "\"book\":363000"
+            get (ApiAssetHistoryR aid, [("start", "2025-01-01"), ("end", "2025-01-01")])
+            statusIs 200
+            bodyContains "\"action\":\"value\""
+            bodyNotContains "Dent"
+            get (ApiAssetHistoryR aid, [("start", "2025-02-01"), ("end", "2025-01-01")])
+            statusIs 400
             get (ApiDepreciationR, [("start", "2025-01-01"), ("end", "2025-01-31")])
             statusIs 200
             bodyContains "334000"
@@ -156,7 +169,8 @@ spec = do
             _ <- make "receiver@example.org" dest
             runDB $ do
                 Just (Entity rid _) <- getBy (UniqueRoleCode "finance")
-                insert_ (Membership sender rid)
+                granted <- liftIO getCurrentTime
+                insert_ (Membership sender rid granted Nothing False)
             loginViaApi "sender@example.org" "RbacTestPass1!"
             send "transfer" "site" other
             statusIs 400

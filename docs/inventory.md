@@ -21,6 +21,15 @@ Open Administration and assign one or more roles. Each inventory permission uses
 4. Finance opens the Finance queue and records acquisition cost and in-service date. A missing cost remains pending. Category terms are copied for new registrations. Individual overrides and prospective bulk changes are separate actions.
 5. Record damage from the asset page. Damage alone leaves value unchanged. To reduce value, approve an amount with a reason. It takes effect on approval unless an authorized operator backdates it. Review the asset timeline and monthly balances for the effect.
 
+## Read history
+
+In Administration → Accounts, open Role history for a user. In Inventory, open an asset to filter its timeline. Both calendar endpoints are inclusive UTC dates. A single day runs from midnight up to, but excluding, the following midnight. Leave an endpoint blank for an open range. The ticket detail API also accepts optional `start` and `end` dates in `YYYY-MM-DD` format for thread entries.
+
+- A role is active from its exact grant timestamp up to, but excluding, its revocation timestamp. Removal takes effect immediately. Adding the same role again creates a separate interval. Intervals for the same account and role cannot overlap. History shows intervals that intersect the selected dates. A role removed at midnight does not appear on the following day.
+- Only current permissions authorize access, including when viewing a past period. Impersonation requires current operator authority. Inventory checks both accounts. Revoking the last active administrator is refused. If access changes, refresh the page and run the report again before exporting.
+- Version 4 records imported memberships from the migration instant. Their earlier validity is unknown. New attributed actions reference a grant and resolve its canonical role. A displayed role name does not reconstruct past permission settings. Older ticket author roles are retained. Missing evidence stays unknown.
+- Asset timelines use effective dates and show the UTC recording time separately. A backdated adjustment uses the grant at recording time. The opening value includes events through the previous day, even when hidden by the filter. The closing value includes the final day through today. Transfer acceptance assigns that whole day to the receiving site once.
+
 ## Reconcile reports
 
 Choose monthly, quarterly, annual or custom dates through today. The requested range may span at most 731 days. Earlier events remain available for calculating opening balances. Group by company, site, category, holder or asset and drill into a currency group. Site and holder changes can produce several intervals for one asset. Daily straight-line charges start on the in-service date. After a reduction the remaining depreciable amount is spread across the remaining days. Calculations use fractional minor units until rounding cumulative amounts at reporting boundaries.
