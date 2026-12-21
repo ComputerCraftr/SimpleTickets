@@ -1,5 +1,6 @@
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { axe } from "vitest-axe";
 import Report from "./DepreciationReport.vue";
 
 const api = vi.hoisted(() => vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>());
@@ -58,9 +59,12 @@ describe("depreciation reporting", () => {
         });
     });
     it("renders separate currency totals and drills into late adjustments", async () => {
-        const wrapper = mount(Report, { props: { options, canExport: true } });
+        const main = document.createElement("main");
+        document.body.append(main);
+        const wrapper = mount(Report, { attachTo: main, props: { options, canExport: true } });
         await wrapper.find("form").trigger("submit");
         await flushPromises();
+        expect(await axe(main)).toHaveNoViolations();
         expect(wrapper.text()).toContain("USD 3340.00");
         expect(wrapper.text()).toContain("EUR 3340.00");
         api.mockResolvedValueOnce({ snapshot: "123", total: 1, items: [row] });
@@ -71,11 +75,14 @@ describe("depreciation reporting", () => {
         await flushPromises();
         expect(api.mock.calls.at(-1)![0]).toContain("detail=1&currency=USD&page=0");
         expect(wrapper.text()).toContain("Late entries · 2025-02-02");
+        expect(await axe(main)).toHaveNoViolations();
         await wrapper
             .findAll("button")
             .find((b) => b.text().includes("#1 T1"))!
             .trigger("click");
         expect(wrapper.emitted("open")?.[0]).toEqual([1]);
+        wrapper.unmount();
+        main.remove();
     });
     it("requests the selected as-of date", async () => {
         const wrapper = mount(Report, { props: { options, canExport: false } });
