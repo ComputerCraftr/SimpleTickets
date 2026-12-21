@@ -2,7 +2,7 @@
 
 SimpleTickets is a support desk built with Yesod, PostgreSQL 19 and Vue 3. Customers submit tickets and follow public replies. Staff manage tickets, internal notes and reporting through role-based permissions.
 
-Use a fresh database or a reviewed version 1 installation for production. Version 2 adds [inventory and depreciation reporting](docs/inventory.md) and supports multiple roles per account. Unversioned installations require separate review. Keep backups and never reset existing volumes to upgrade.
+Use a fresh database or a reviewed version 1 or 2 installation for production. Version 3 adds [private avatars](#private-avatars). Version 2 adds [inventory and depreciation reporting](docs/inventory.md) and supports multiple roles per account. Unversioned installations require separate review. Keep backups and never reset existing volumes to upgrade.
 
 ## Start a local development instance
 
@@ -89,14 +89,14 @@ Routine production startup runs neither deployment command. The web process uses
 
 The deployment overlay runs short-lived `psql` clients on the private database network. Use `provision` only for initial setup or intentional password rotation. It uses the bootstrap login to configure the application and deployment roles. To rotate credentials, update the corresponding secrets, rerun `provision` and recreate web if its password changed. Keep deployment credentials out of the web environment.
 
-For each release, back up the database, review [the versioned SQL](sql/migrations) and rehearse on a disposable database. For the version 1 upgrade, stop old writers before migration because the retired single-role column is removed. Use the same Compose project and healthy database. Rebuild the web and NGINX images for the new release before restarting services.
+For each release, back up the database, review [the versioned SQL](sql/migrations) and rehearse on a disposable database. Stop old writers before upgrading. Version 2 removes the single-role column and version 3 permanently drops legacy avatar URLs. Use the same Compose project and healthy database. Rebuild the web and NGINX images for the new release before restarting services.
 
 ```bash
 docker compose -f docker-compose.prod.yml -f docker-compose.deploy.yml run --rm --no-deps migrate
 docker compose -f docker-compose.prod.yml up -d --wait
 ```
 
-Fresh databases use [the current bootstrap](sql/migrations/current_baseline.sql) and the shared inventory migration. Existing version 1 databases use only the inventory migration, which validates account memberships and ticket history before dropping the old role column. Preserve the original version 1 SQL for upgrade testing. To roll back after a committed migration, restore a tested pre-upgrade backup and the matching application together.
+Fresh databases use [the current bootstrap](sql/migrations/current_baseline.sql) and the shared inventory and avatar migrations. Version 1 upgrades validate account memberships and ticket history before dropping the old role column. Both version 1 and version 2 installations then apply [the avatar migration](sql/migrations/003_avatar.sql). Legacy URLs are discarded without fetching them. Existing accounts start with initials. To roll back after a committed migration, restore a tested pre-upgrade backup and the matching application together.
 
 The `simpletickets_deploy` login assumes the non-login schema owner for a single transaction under an advisory lock. Reapplying the current release preserves data and credentials. If the command fails, stop the rollout and inspect the error. An existing unversioned database requires a separately reviewed migration plan. Never mark it as applied by hand. Run `python3 scripts/check_deploy.py` to test the commands on an isolated PostgreSQL instance.
 
@@ -113,6 +113,7 @@ Use same-origin cookies. A GET to `/api/csrf` primes the CSRF cookie. Send its v
 | `/api/csrf` | Uncached session bootstrap with CSRF cookie and header names |
 | `/api/health`, `/api/site-locations` | Public health and active site lookup |
 | `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me` | Customer registration, password login, logout and session state |
+| `/api/avatar`, `/api/avatar/image` | Signed-in account only. Read or change avatar settings and retrieve the processed image |
 | `/api/meta`, `/api/customers`, `/api/companies` | Lookups and authorized customer or company operations |
 | `/api/tickets`, `/api/tickets/:id`, `/api/tickets/:id/threads` | Search, create, read, update, delete and reply |
 | `/api/stats/calendar`, `/api/stats/reports`, `/api/stats/reports/csv` | Calendar, breakdowns and export with `reports.view` |
@@ -122,3 +123,11 @@ Use same-origin cookies. A GET to `/api/csrf` primes the CSRF cookie. Send its v
 Statistics and depreciation reports accept start and end dates up to 731 days apart. Ticket statistics allow 1,000 groups per breakdown and 2,000 ticket rows or 8 MiB per CSV. Larger reports return HTTP 413. Narrow the date range or add filters to get a complete result. See [inventory reporting](docs/inventory.md) for depreciation export limits and historical calculations.
 
 See the [route definitions](config/routes.yesodroutes) for methods and the [contributor guide](CONTRIBUTING.md) for local checks, CI, accessibility testing and isolated database tests.
+
+## Private avatars
+
+Open **Profile** to choose Sun, Moon, Leaf or Wave. Alternatively, select a single PNG or JPEG of at most 1 MiB and 2,048 pixels on each side. The server crops it to a 256 × 256 square and saves a newly encoded PNG without the original metadata. If processing fails, the previous choice remains. **Remove avatar** restores initials.
+
+Only the signed-in owner can read or change the avatar. Settings are unavailable during impersonation. No avatar is attached to tickets, account lists or session responses. Preset artwork ships with the application. The browser displays uploads through a private, uncached image endpoint. No remote URL is accepted.
+
+Each web process admits one upload at a time. The worker has a ten-second deadline, one Sharp processing thread and a 128 MiB JavaScript heap limit. Native decoder allocations are additional. A processed image over 256 KiB is rejected. The original is held temporarily during processing. Database backups include saved avatars and should receive the same access controls and retention policy as account data. Removing an avatar does not erase earlier backups.

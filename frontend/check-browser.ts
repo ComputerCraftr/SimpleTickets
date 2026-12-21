@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import Excel from "exceljs";
+import sharp from "sharp";
 import { reportPage, reportPageSize } from "./src/services/inventoryContracts.ts";
 import { chromium } from "playwright-core";
 import { checkTheme, checkThemeContrast } from "./check-theme.ts";
@@ -64,6 +65,69 @@ try {
         await page.locator("#replyBody").fill("Disposable ticket response");
         await page.getByRole("button", { name: "Post Response" }).click();
         await page.getByText("Response added.").first().waitFor();
+
+        await page.getByRole("link", { name: "Profile", exact: true }).click();
+        await page.waitForURL("**/profile");
+        const sun = page.getByRole("button", { name: "Sun", exact: true });
+        await page.getByRole("button", { name: "Sun", disabled: false }).waitFor();
+        await sun.focus();
+        const choice = page.waitForResponse(
+            (r) => r.request().method() === "PATCH" && r.url().endsWith("/api/avatar"),
+        );
+        await page.keyboard.press("Space");
+        assert.equal((await choice).status(), 200);
+        await page.getByRole("button", { name: "Sun", pressed: true }).waitFor();
+        await page.reload();
+        await page.getByRole("button", { name: "Sun", pressed: true }).waitFor();
+        await checkThemeContrast(page);
+        const upload = page.locator('input[type="file"]');
+        for (const format of ["jpeg", "png"] as const) {
+            const source = await sharp({
+                create: {
+                    width: 96,
+                    height: 64,
+                    channels: 3,
+                    background: format === "jpeg" ? "#168155" : "#6133aa",
+                },
+            })
+                .toFormat(format)
+                .withMetadata()
+                .toBuffer();
+            const preview = page.waitForResponse((r) => r.url().includes("/api/avatar/image"));
+            await upload.setInputFiles({
+                name: "sample." + format,
+                mimeType: "image/" + format,
+                buffer: source,
+            });
+            const image = await preview;
+            assert.equal(image.status(), 200);
+            assert.match(image.headers()["content-type"] ?? "", /^image\/png/);
+            assert.match(image.headers()["x-content-type-options"] ?? "", /nosniff/);
+            assert.match(image.headers()["cache-control"] ?? "", /no-store/);
+            const bytes = await image.body();
+            assert(bytes.length <= 256 * 1024);
+            const meta = await sharp(bytes).metadata();
+            assert.deepEqual(
+                [meta.format, meta.width, meta.height, meta.exif],
+                ["png", 256, 256, undefined],
+            );
+            const { data } = await sharp(bytes)
+                .removeAlpha()
+                .raw()
+                .toBuffer({ resolveWithObject: true });
+            assert(format === "jpeg" ? data[1]! > data[2]! : data[2]! > data[1]!);
+        }
+        const reset = page.waitForResponse(
+            (r) => r.request().method() === "DELETE" && r.url().endsWith("/api/avatar"),
+        );
+        await page.getByRole("button", { name: "Remove avatar" }).click();
+        assert.equal((await reset).status(), 200);
+        await page.locator('main img[src*="/api/avatar/image"]').waitFor({ state: "detached" });
+        await page.reload();
+        await page.getByRole("button", { name: "Sun", disabled: false }).waitFor();
+        assert.equal(await page.getByRole("button", { pressed: true }).count(), 0);
+        assert.equal(await page.locator('img[src*="/api/avatar/image"]').count(), 0);
+        console.log("Private profile passed preset, replacement, processed PNG and reset checks");
     }
     await page.getByRole("link", { name: "Statistics Calendar" }).click();
     await page.waitForURL("**/calendar");

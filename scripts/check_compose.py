@@ -167,7 +167,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
         )
         assert (
             app_query("SELECT version FROM public.schema_migrations ORDER BY version")
-            == "1\n2"
+            == "1\n2\n3"
         )
 
     def verify_schema_drift() -> None:
@@ -293,7 +293,14 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             nginx("sha256sum /srv/www/static/dist/index.html").split()[0]
             == hashlib.sha256(html).hexdigest()
         )
-        for route in ("/login", "/signup", "/tickets", "/inventory", "/calendar"):
+        for route in (
+            "/login",
+            "/signup",
+            "/tickets",
+            "/profile",
+            "/inventory",
+            "/calendar",
+        ):
             assert request(route) == html
         if production:
             request("/admin", 403)
