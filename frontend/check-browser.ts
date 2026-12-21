@@ -64,6 +64,70 @@ try {
     await page.getByRole("link", { name: "Inventory" }).click();
     await page.waitForURL("**/inventory");
     await checkTheme(page);
+    // Fixtures have no embedded separators. Check each detail and group total
+    // for both report versions, across the actual browser downloads.
+    async function verifyDownloads(
+        tags: string[],
+        currencies: string[],
+        charge: number,
+        closing: number,
+    ) {
+        for (const format of ["CSV", "XLSX", "PDF"]) {
+            const file = page.waitForEvent("download");
+            await page.getByRole("button", { name: "Export " + format, exact: true }).click();
+            const result = await file;
+            assert.equal(await result.failure(), null);
+            assert(result.suggestedFilename().endsWith("." + format.toLowerCase()));
+            const path = await result.path();
+            assert(path);
+            let rows: string[][];
+            if (format === "CSV") {
+                rows = (await readFile(path, "utf8"))
+                    .trimEnd()
+                    .split("\r\n")
+                    .slice(1)
+                    .map((line) => line.split(",").map((v) => v.replace(/^"|"$/g, "")));
+            } else if (format === "XLSX") {
+                const workbook = new Excel.Workbook();
+                await workbook.xlsx.readFile(path);
+                const sheet = workbook.getWorksheet(1)!;
+                rows = Array.from({ length: sheet.rowCount - 1 }, (_, i) =>
+                    Array.from({ length: 16 }, (_, k) => sheet.getCell(i + 2, k + 1).text),
+                );
+            } else {
+                const pdf = await readFile(path, "latin1");
+                const cells = Array.from(pdf.matchAll(/\(([^\n]*)\) Tj/g), (m) => m[1]!);
+                const expected = tags.length * 4;
+                assert.equal(cells.filter((v) => v === "Total").length, tags.length * 2);
+                for (const tag of tags)
+                    assert.equal(
+                        cells.filter((v) => v.includes(tag + " ") || v.endsWith(tag)).length,
+                        2,
+                    );
+                for (const currency of currencies)
+                    assert.equal(cells.filter((v) => v === currency).length, 4);
+                for (const value of ["original", "updated"])
+                    assert.equal(cells.filter((v) => v === value).length, expected / 2);
+                assert.equal(cells.filter((v) => v === String(closing)).length, expected);
+                assert.equal(cells.filter((v) => v === String(charge)).length, expected * 2);
+                continue;
+            }
+            assert.equal(rows.length, tags.length * 4);
+            for (const [i, tag] of tags.entries()) {
+                for (const version of ["original", "updated"]) {
+                    const pair = rows.filter((r) => r[4] === currencies[i] && r[5] === version);
+                    assert.equal(pair.length, 2);
+                    assert.equal(pair[0]![1], "Total");
+                    assert(pair[1]![1]!.includes(tag + " "));
+                    for (const row of pair) {
+                        assert.equal(row[6], "3650");
+                        assert.equal(row[8], String(charge));
+                        assert.equal(row[11], String(closing));
+                    }
+                }
+            }
+        }
+    }
     if (process.env.SIMPLETICKETS_SCALE_TEST === "1") {
         await page.getByRole("button", { name: "Reports", exact: true }).click();
         await page.getByLabel("Period").selectOption("Custom");
@@ -142,6 +206,10 @@ try {
             return (await fetch(report, { credentials: "same-origin" })).status;
         }, data.snapshot);
         assert.equal(full, 413);
+        await page.getByLabel("Asset tag or name").fill("SCALE-1000");
+        await page.getByRole("button", { name: "Run report" }).click();
+        await page.getByText(/3,340/).first().waitFor();
+        await verifyDownloads(["SCALE-1000", "SCALE-10000"], ["USD", "EUR"], 310, 3340);
         await page.getByLabel("From", { exact: true }).fill("2025-02-01");
         await page.getByRole("button", { name: "Run report" }).click();
         await page.getByRole("alert").waitFor();
@@ -191,39 +259,7 @@ try {
         await click("Reports");
         await click("Run report");
         await page.getByText(/3,640/).first().waitFor();
-        for (const format of ["CSV", "XLSX", "PDF"]) {
-            const file = page.waitForEvent("download");
-            await click("Export " + format);
-            const result = await file;
-            assert.equal(await result.failure(), null);
-            assert(result.suggestedFilename().endsWith("." + format.toLowerCase()));
-            const path = await result.path();
-            assert(path);
-            if (format === "CSV") {
-                const content = await readFile(path, "utf8");
-                assert(
-                    content.includes("LT-0001") &&
-                        content.includes("USD") &&
-                        content.includes("3640"),
-                );
-            } else if (format === "XLSX") {
-                const workbook = new Excel.Workbook();
-                await workbook.xlsx.readFile(path);
-                const content = JSON.stringify(workbook.getWorksheet(1)?.getSheetValues());
-                assert(
-                    content.includes("LT-0001") &&
-                        content.includes("USD") &&
-                        content.includes("3640"),
-                );
-            } else {
-                const content = await readFile(path, "latin1");
-                assert(
-                    content.includes("LT-0001") &&
-                        content.includes("USD") &&
-                        content.includes("3640"),
-                );
-            }
-        }
+        await verifyDownloads(["LT-0001"], ["USD"], 10, 3640);
         const denied = await page.evaluate(async () => {
             const result = await fetch("/api/auth/logout", { method: "POST" });
             return result.status;

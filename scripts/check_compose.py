@@ -537,6 +537,13 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 "Production SQL and restricted app role passed drift and restart checks"
             )
 
+            app_query((ROOT / "test/fixtures/inventory_scale.sql").read_text())
+            subprocess.run(
+                ["node", "frontend/check-browser.ts", origin],
+                env=env | {"SIMPLETICKETS_SCALE_TEST": "1"},
+                check=True,
+            )
+
         # Exercise a genuine Vite rebuild without modifying the working checkout.
         context = work / "updated"
         context.mkdir()
