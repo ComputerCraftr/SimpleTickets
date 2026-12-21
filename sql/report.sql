@@ -16,9 +16,13 @@ with params as not materialized (
     left join user_site_location us on us.user_id=m.user_id and sc.scope='sites'
     where p.code in ('inventory.report','inventory.cost','inventory.export')
 ), candidates as (
-    select a.id, a.company_id, a.group_ref, coalesce(ic.code,'') as currency
+    select a.id, a.company_id, a.group_ref, coalesce(ic.code,'') as currency,
+           least((a.created at time zone 'UTC')::date, valuation.first_day) as first_day
     from asset a cross join params z
     left join inventory_currency ic on ic.company_id=a.company_id
+    left join (
+        select asset_id, min(effective) as first_day from asset_event where kind='value' group by asset_id
+    ) valuation on valuation.asset_id=a.id
     where (z.company is null or a.company_id=z.company)
       and (z.detail is null or (coalesce(ic.code,'')=z.currency and
            case z.dimension when 'company' then a.company_id when 'category' then a.group_ref
@@ -26,12 +30,11 @@ with params as not materialized (
       and (z.category is null or a.group_ref=z.category)
       and (z.aid is null or a.id=z.aid)
       and (z.search='' or strpos(lower(a.tag || ' ' || a.name),lower(z.search))>0)
-      and ((a.created at time zone 'UTC')::date<=z.hi or exists (
-          select from asset_event e where e.asset_id=a.id and e.kind='value' and e.effective<=z.hi))
+      and least((a.created at time zone 'UTC')::date, valuation.first_day)<=z.hi
 ), moves as (
     select distinct on (asset_id,d) asset_id,site,holder,d,company_id,group_ref,currency
     from (
-        select asset_id,asset_event.site,asset_event.holder,asset_event.id,candidates.company_id,candidates.group_ref,candidates.currency,case when kind='register' then '-infinity'::date else effective end d
+        select asset_id,asset_event.site,asset_event.holder,asset_event.id,candidates.company_id,candidates.group_ref,candidates.currency,case when kind='register' then candidates.first_day else effective end d
         from asset_event join candidates on candidates.id=asset_event.asset_id cross join params where kind='register' or (kind in ('assign','accept') and effective<=hi)
     ) m order by asset_id,d,id desc
 ), periods as (
