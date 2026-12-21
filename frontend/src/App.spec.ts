@@ -42,17 +42,14 @@ describe("App.vue", () => {
         expect(document.documentElement.style.colorScheme).toBe("light");
         expect(await axe(wrapper.element)).toHaveNoViolations();
 
-        const toggleBtn = wrapper.find('button[data-theme-toggle="true"]');
-        expect(toggleBtn.attributes("aria-pressed")).toBe("false");
-        expect(toggleBtn.attributes("aria-label")).toBe("Switch to dark mode");
-
-        await toggleBtn.trigger("click");
+        const select = wrapper.get('select[data-theme-toggle="true"]');
+        expect((select.element as HTMLSelectElement).value).toBe("system");
+        await select.setValue("dark");
         expect(document.documentElement.classList.contains("dark")).toBe(true);
-        expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-        expect(document.documentElement.style.colorScheme).toBe("dark");
-        expect(toggleBtn.attributes("aria-pressed")).toBe("true");
-        expect(toggleBtn.attributes("aria-label")).toBe("Switch to light mode");
+        expect(localStorage.getItem("simple-tickets-theme")).toBe("dark");
         expect(await axe(wrapper.element)).toHaveNoViolations();
+        await select.setValue("system");
+        expect(localStorage.getItem("simple-tickets-theme")).toBeNull();
 
         const { session } = useAuth();
         session.value = { authenticated: true, permissions: ["accounts.manage", "reports.view"] };
@@ -71,6 +68,45 @@ describe("App.vue", () => {
         expect(wrapper.find('a[href="/admin"]').exists()).toBe(false);
         expect(wrapper.find('a[href="/calendar"]').exists()).toBe(false);
         wrapper.unmount();
+    });
+
+    it("preserves explicit preferences and handles unavailable storage", async () => {
+        const router = createRouter({
+            history: createMemoryHistory(),
+            routes: [{ path: "/", component: { template: "<div />" } }],
+        });
+        await router.push("/");
+        for (const saved of ["light", "dark"] as const) {
+            localStorage.setItem("simple-tickets-theme", saved);
+            const wrapper = mount(App, { global: { plugins: [router] } });
+            await flushPromises();
+            expect(
+                (wrapper.get('select[data-theme-toggle="true"]').element as HTMLSelectElement)
+                    .value,
+            ).toBe(saved);
+            expect(document.documentElement.dataset.theme).toBe(saved);
+            wrapper.unmount();
+        }
+        const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new Error("unavailable");
+        });
+        const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("unavailable");
+        });
+        try {
+            const wrapper = mount(App, { global: { plugins: [router] } });
+            await flushPromises();
+            expect(
+                (wrapper.get('select[data-theme-toggle="true"]').element as HTMLSelectElement)
+                    .value,
+            ).toBe("system");
+            await wrapper.get('select[data-theme-toggle="true"]').setValue("dark");
+            expect(document.documentElement.dataset.theme).toBe("dark");
+            wrapper.unmount();
+        } finally {
+            get.mockRestore();
+            set.mockRestore();
+        }
     });
 
     it("refreshes once through the route guard when impersonation ends on the same page", async () => {

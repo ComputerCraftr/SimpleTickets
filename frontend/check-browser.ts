@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import Excel from "exceljs";
 import { chromium } from "playwright-core";
+import { checkTheme, checkThemeContrast } from "./check-theme.ts";
 
 const origin = new URL(process.argv[2]);
 const email = process.env.YESOD_ADMIN_EMAIL;
@@ -62,6 +63,7 @@ try {
     assert.equal(new URL(page.url()).pathname, "/calendar");
     await page.getByRole("link", { name: "Inventory" }).click();
     await page.waitForURL("**/inventory");
+    await checkTheme(page);
     if (process.env.SIMPLETICKETS_SCALE_TEST === "1") {
         await page.getByRole("button", { name: "Reports", exact: true }).click();
         await page.getByLabel("Period").selectOption("Custom");
@@ -96,6 +98,7 @@ try {
         const detailBody = await result.body();
         assert(detailBody.length < 100_000, "Detail response exceeds 100 KB");
         const details = JSON.parse(detailBody.toString()) as { total: number; items: unknown[] };
+        await checkThemeContrast(page);
         assert.equal(details.total, 5000);
         assert(details.items.length <= 20);
         assert((await page.locator("tbody tr").count()) <= 60);
@@ -139,6 +142,10 @@ try {
             return (await fetch(report, { credentials: "same-origin" })).status;
         }, data.snapshot);
         assert.equal(full, 413);
+        await page.getByLabel("From", { exact: true }).fill("2025-02-01");
+        await page.getByRole("button", { name: "Run report" }).click();
+        await page.getByRole("alert").waitFor();
+        await checkThemeContrast(page);
         console.log(
             `Scale report passed. Summary ${raw.length} bytes, detail ${detailBody.length} bytes, ${details.items.length} rendered assets. Heap delta ${after - before} bytes.`,
         );

@@ -85,3 +85,7 @@
         @apply mr-1 size-4 align-middle accent-brand-700;
     }
 }
+
+html.dark select[data-theme-toggle="true"]:focus-visible {
+    outline-color: #bfdbfe;
+}

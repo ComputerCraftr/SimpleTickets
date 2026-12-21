@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { permission, canAccessAdmin } from "./access";
-import { onMounted, ref } from "vue";
+import { onMounted, onUnmounted, ref } from "vue";
 import { RouterLink, RouterView, useRouter } from "vue-router";
 import { requestJson, logout } from "./services/api";
 import { useAuth } from "./composables/useAuth";
@@ -29,63 +29,43 @@ async function stopImpersonating() {
 }
 
 const themeKey = "simple-tickets-theme";
-const isDark = ref(false);
-
-/**
- * Ensure Dark Reader yields to the app's native WCAG-verified Light and Dark
- * themes so double-inversion never degrades text contrast ratios.
- */
-const ensureDarkReaderLock = () => {
-    if (typeof document === "undefined") return;
+type Theme = "system" | "light" | "dark";
+const theme = ref<Theme>("system");
+let media: MediaQueryList | undefined;
+const applyTheme = () => {
+    const dark = theme.value === "dark" || (theme.value === "system" && !!media?.matches);
+    document.documentElement.classList.toggle("dark", dark);
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+};
+const selectTheme = () => {
+    try {
+        if (theme.value === "system") localStorage.removeItem(themeKey);
+        else localStorage.setItem(themeKey, theme.value);
+    } catch {
+        /* Storage can be disabled. Keep the selection for this session. */
+    }
+    applyTheme();
+};
+onMounted(() => {
     if (!document.querySelector('meta[name="darkreader-lock"]')) {
         const meta = document.createElement("meta");
         meta.name = "darkreader-lock";
         document.head.appendChild(meta);
     }
-};
-
-const applyTheme = (dark: boolean) => {
-    isDark.value = dark;
-    const root = document.documentElement;
-    root.classList.toggle("dark", dark);
-    root.setAttribute("data-theme", dark ? "dark" : "light");
-    root.style.colorScheme = dark ? "dark" : "light";
-
     try {
-        localStorage.setItem(themeKey, dark ? "dark" : "light");
+        const saved = localStorage.getItem(themeKey);
+        if (saved === "light" || saved === "dark") theme.value = saved;
     } catch {
-        // Ignore storage errors in private browsing or restricted environments
+        /* Use system preference when storage is unavailable. */
     }
-};
-
-const toggleTheme = () => {
-    applyTheme(!isDark.value);
-};
-
-onMounted(() => {
-    ensureDarkReaderLock();
-
-    let saved: string | null;
-    try {
-        saved = localStorage.getItem(themeKey);
-    } catch {
-        saved = null;
+    if (typeof window.matchMedia === "function") {
+        media = window.matchMedia("(prefers-color-scheme: dark)");
+        media.addEventListener("change", applyTheme);
     }
-
-    if (saved === "dark" || saved === "light") {
-        applyTheme(saved === "dark");
-    } else if (document.documentElement.classList.contains("dark")) {
-        applyTheme(true);
-    } else if (
-        typeof window !== "undefined" &&
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches
-    ) {
-        applyTheme(true);
-    } else {
-        applyTheme(false);
-    }
+    applyTheme();
 });
+onUnmounted(() => media?.removeEventListener("change", applyTheme));
 </script>
 
 <template>
@@ -153,25 +133,19 @@ onMounted(() => {
                     </nav>
                 </div>
 
-                <button
-                    type="button"
-                    data-theme-toggle="true"
-                    :aria-pressed="isDark"
-                    :aria-label="isDark ? 'Switch to light mode' : 'Switch to dark mode'"
-                    @click="toggleTheme"
-                    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md border border-slate-400 dark:border-slate-500 bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-900 dark:text-slate-50 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-600 focus-visible:ring-offset-1 dark:focus-visible:ring-offset-slate-900"
-                >
-                    <span
-                        aria-hidden="true"
-                        :class="[
-                            'inline-block h-2.5 w-2.5 rounded-full border',
-                            isDark
-                                ? 'bg-amber-300 border-amber-200'
-                                : 'bg-slate-800 border-slate-900',
-                        ]"
-                    ></span>
-                    <span>{{ isDark ? "Light Mode" : "Dark Mode" }}</span>
-                </button>
+                <label class="text-sm font-semibold">
+                    Theme
+                    <select
+                        v-model="theme"
+                        data-theme-toggle="true"
+                        @change="selectTheme"
+                        class="rounded-md border border-slate-500 dark:border-slate-400 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 text-slate-900 dark:text-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700 dark:focus-visible:outline-brand-200"
+                    >
+                        <option value="system">System</option>
+                        <option value="light">Light</option>
+                        <option value="dark">Dark</option>
+                    </select>
+                </label>
             </div>
         </header>
 
