@@ -1,5 +1,5 @@
 {
     "extends": "./tsconfig.json",
     "compilerOptions": { "allowJs": true, "checkJs": true },
-    "include": ["src/**/*.ts", "src/**/*.vue", "*.ts", "*.mts"]
+    "include": ["src/**/*.ts", "src/**/*.mts", "src/**/*.vue", "*.ts", "*.mts"]
 }

@@ -14,13 +14,16 @@ All commits **must** follow [Conventional Commits v1.0.0](https://www.convention
 [optional footer(s)]
 ```
 
-### Enable the Repository Commit Hook
+### Enable the repository hooks
 
-Run once after cloning to enforce commit message formatting locally:
+Use Python 3 and the Node version used by CI. Run these commands once after cloning.
 
 ```bash
+npm --prefix frontend ci
 git config core.hooksPath .githooks
 ```
+
+The pre-commit hook checks staged frontend scripts, Vue components and styles, HTML and JSON with the applicable ESLint and Prettier checks. It copies the staged project into a temporary folder so type information and formatting reflect the commit, including partial stages. It uses installed dependencies and leaves both your files and index unchanged. Fix failures and stage the intended changes again. The separate commit-msg hook checks Conventional Commits. CI remains authoritative for full lint, type, build, test and deployment checks.
 
 ### Allowed Types
 
