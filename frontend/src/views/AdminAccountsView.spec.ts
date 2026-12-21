@@ -75,4 +75,83 @@ describe("AdminAccountsView", () => {
             expect.anything(),
         );
     });
+    it("filters role history with inclusive dates and discards stale account results", async () => {
+        let finishFirst!: (value: unknown) => void;
+        const first = new Promise<unknown>((resolve) => {
+            finishFirst = resolve;
+        });
+        const user = (id: number, name: string) => ({
+            id,
+            name,
+            firstName: name,
+            lastName: "User",
+            email: `${name}@example.test`,
+            roleIds: [],
+            companyId: null,
+            phone: null,
+            jobTitle: null,
+            siteLocations: [],
+            roleName: null,
+            isActive: true,
+        });
+        requestJson.mockReset();
+        requestJson.mockImplementation((url) => {
+            if (url === "/api/admin/users")
+                return Promise.resolve({ items: [user(1, "Ada"), user(2, "Bob")] });
+            if (url === "/api/admin/roles") return Promise.resolve({ roles: [], permissions: [] });
+            if (url.includes("/1/memberships")) return first;
+            if (url.includes("/2/memberships"))
+                return Promise.resolve({
+                    items: [
+                        {
+                            role: "Agent",
+                            grantedAt: "2025-01-01T12:00:00Z",
+                            revokedAt: null,
+                            imported: true,
+                        },
+                    ],
+                    more: false,
+                });
+            return Promise.resolve({ items: [] });
+        });
+        const wrapper = mount(AdminAccountsView);
+        await flushPromises();
+        await wrapper
+            .findAll("button")
+            .find((b) => b.text() === "Role history for Ada")!
+            .trigger("click");
+        await wrapper
+            .findAll("button")
+            .find((b) => b.text() === "Role history for Bob")!
+            .trigger("click");
+        await flushPromises();
+        finishFirst({
+            items: [
+                {
+                    role: "Stale",
+                    grantedAt: "2025-01-01T00:00:00Z",
+                    revokedAt: null,
+                    imported: false,
+                },
+            ],
+            more: false,
+        });
+        await flushPromises();
+        expect(wrapper.text()).toContain("Start before import unknown");
+        expect(wrapper.text()).not.toContain("Stale");
+        const inputs = wrapper
+            .get('[aria-label="Role history for Bob"]')
+            .findAll('input[type="date"]');
+        await inputs[0]!.setValue("2025-01-01");
+        await inputs[1]!.setValue("2025-01-01");
+        await wrapper.get('[aria-label="Role history for Bob"] form').trigger("submit");
+        await flushPromises();
+        expect(
+            requestJson.mock.calls.some(
+                ([url]) =>
+                    url === "/api/admin/users/2/memberships?page=0&start=2025-01-01&end=2025-01-01",
+            ),
+        ).toBe(true);
+        wrapper.unmount();
+    });
 });

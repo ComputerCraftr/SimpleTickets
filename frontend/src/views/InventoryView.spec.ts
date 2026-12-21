@@ -72,6 +72,71 @@ describe("inventory accessibility", () => {
         }
         wrapper.unmount();
     });
+    it("filters asset history using inclusive dates and shows opening value", async () => {
+        api.mockImplementation((url) => {
+            if (url.startsWith("/api/assets/1/history"))
+                return Promise.resolve({
+                    opening: 12345,
+                    currency: "USD",
+                    items: [
+                        {
+                            date: "2025-01-01",
+                            recorded: "2025-01-01T12:00:00Z",
+                            action: "damage",
+                            actor: "Ada",
+                            role: "Agent",
+                            site: "HQ",
+                            user: null,
+                            note: "Dent",
+                        },
+                    ],
+                });
+            if (url === "/api/assets/1")
+                return Promise.resolve({
+                    id: 1,
+                    company: 1,
+                    user: null,
+                    actions: ["view"],
+                    name: "Laptop",
+                });
+            return Promise.resolve({
+                companies: [{ id: 1, name: "Acme", currency: "USD" }],
+                sites: [],
+                categories: [],
+                users: [],
+            });
+        });
+        const wrapper = mount(InventoryView);
+        await flushPromises();
+        await wrapper
+            .findAll("button")
+            .find((b) => b.text().includes("T1"))!
+            .trigger("click");
+        await flushPromises();
+        const dates = wrapper.findAll('input[type="date"]');
+        const from = dates.find((x) =>
+            x.element.parentElement?.textContent?.includes("History from"),
+        );
+        const through = dates.find((x) =>
+            x.element.parentElement?.textContent?.includes("History through"),
+        );
+        await from!.setValue("2025-01-01");
+        await through!.setValue("2025-01-01");
+        await wrapper
+            .findAll("form")
+            .find((f) => f.text().includes("Filter history"))!
+            .trigger("submit");
+        await flushPromises();
+        expect(
+            api.mock.calls.some(
+                ([url]) => url === "/api/assets/1/history?start=2025-01-01&end=2025-01-01",
+            ),
+        ).toBe(true);
+        expect(wrapper.text()).toContain("Opening value");
+        expect(wrapper.text()).toContain("123.45");
+        expect(wrapper.text()).toContain("Agent");
+        wrapper.unmount();
+    });
     it("audits a visible load error", async () => {
         loadAssets.mockRejectedValueOnce(new Error("Unable to load assets"));
         const wrapper = mount(InventoryView, { attachTo: document.body });

@@ -28,7 +28,9 @@ const historyEnd = ref("");
 const historyPage = ref(0);
 const membershipHistory = ref<z.infer<typeof membershipHistorySchema>>();
 const historyError = ref("");
+let historyGeneration = 0;
 async function loadMembershipHistory(id: number, page = 0) {
+    const generation = ++historyGeneration;
     historyUser.value = id;
     historyError.value = "";
     membershipHistory.value = undefined;
@@ -36,14 +38,17 @@ async function loadMembershipHistory(id: number, page = 0) {
     if (historyStart.value) query.set("start", historyStart.value);
     if (historyEnd.value) query.set("end", historyEnd.value);
     try {
-        membershipHistory.value = await requestJson(
+        const result = await requestJson(
             `/api/admin/users/${id}/memberships?${query}`,
             undefined,
             membershipHistorySchema,
         );
+        if (generation !== historyGeneration) return;
+        membershipHistory.value = result;
         historyPage.value = page;
     } catch (e) {
-        historyError.value = e instanceof Error ? e.message : "Unable to load role history";
+        if (generation === historyGeneration)
+            historyError.value = e instanceof Error ? e.message : "Unable to load role history";
     }
 }
 const roles = ref<Role[]>([]);
