@@ -216,6 +216,19 @@ def main() -> None:
             database=upgrade,
             failure="ERROR:",
         )
+        for invalid in (
+            "preset = null",
+            "preset = 'missing'",
+            "image = decode('00', 'hex')",
+            "preset = null, image = ''::bytea",
+            "preset = null, image = decode(repeat('00', 262145), 'hex')",
+        ):
+            query(
+                f"update avatar set {invalid} where user_id=1",
+                app=True,
+                database=upgrade,
+                failure="avatar_content_check",
+            )
         query("DELETE FROM avatar WHERE user_id=1", app=True, database=upgrade)
         # Test a populated version 2 upgrade with a legacy URL.
         v2 = "simpletickets_v2"
@@ -276,6 +289,21 @@ def main() -> None:
             app=True,
             database=v2,
         )
+        # Exercise the exact BYTEA limit and a binary round trip independently
+        # of raster decoding. The inert fixture is never served to a browser.
+        query(
+            """insert into "user"(ident,email,first_name,last_name)
+               values ('binary','binary@example.test','Binary','Test')""",
+            app=True,
+            database=v2,
+        )
+        query(
+            """insert into avatar(user_id,image,updated_at)
+               select id,decode(repeat('00ff',131072),'hex'),now()
+               from "user" where ident='binary'""",
+            app=True,
+            database=v2,
+        )
         backup = compose(
             "exec",
             "-T",
@@ -313,7 +341,17 @@ def main() -> None:
             timeout=120,
         )
         assert result.returncode == 0, result.stderr
-        assert query("SELECT preset FROM avatar", database=restored) == "leaf"
+        assert (
+            query("select preset from avatar where image is null", database=restored)
+            == "leaf"
+        )
+        assert (
+            query(
+                "select image=decode(repeat('00ff',131072),'hex') from avatar where preset is null",
+                database=restored,
+            )
+            == "t"
+        )
         # Compare actual catalog definitions and application grants across paths.
         catalogs = (
             "SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,2",
@@ -323,7 +361,11 @@ def main() -> None:
             "SELECT table_name,privilege_type FROM information_schema.role_table_grants WHERE table_schema='public' AND grantee='simpletickets_app' ORDER BY 1,2",
         )
         for catalog in catalogs:
-            assert query(catalog) == query(catalog, database=upgrade), catalog
+            assert (
+                query(catalog)
+                == query(catalog, database=upgrade)
+                == query(catalog, database=v2)
+            ), catalog
         query("INSERT INTO ticket_source(name) VALUES ('release sentinel')", app=True)
         password_query = (
             "SELECT rolpassword FROM pg_authid WHERE rolname='simpletickets_app'"
