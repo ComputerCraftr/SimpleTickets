@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import Excel from "exceljs";
+import { reportPage, reportPageSize } from "./src/services/inventoryContracts.ts";
 import { chromium } from "playwright-core";
 import { checkTheme, checkThemeContrast } from "./check-theme.ts";
 
@@ -14,7 +15,12 @@ const browser = await chromium.launch({
     ...(process.env.CHROMIUM_PATH
         ? { executablePath: process.env.CHROMIUM_PATH }
         : { channel: "chrome" }),
-    args: ["--no-proxy-server", "--host-resolver-rules=MAP tickets.example.test 127.0.0.1"],
+    args: [
+        // The disposable Compose project only publishes random loopback TCP ports.
+        "--disable-quic",
+        "--no-proxy-server",
+        "--host-resolver-rules=MAP tickets.example.test 127.0.0.1",
+    ],
 });
 try {
     // The test CA is independently checked by curl in the Compose test.
@@ -139,15 +145,8 @@ try {
         const response = await summary;
         const raw = await response.body();
         assert(raw.length < 100_000, "Summary response exceeds 100 KB");
-        const data = JSON.parse(raw.toString()) as {
-            snapshot: string;
-            total: number;
-            items: {
-                currency: string;
-                count: number;
-                updated: { period: number; closing: number };
-            }[];
-        };
+        const payload: unknown = JSON.parse(raw.toString());
+        const data = reportPage("company", false).parse(payload);
         assert.equal(data.total, 2);
         assert.equal(data.items.length, 2);
         assert.deepEqual(data.items.map((item) => item.currency).sort(), ["EUR", "USD"]);
@@ -161,10 +160,11 @@ try {
         const result = await drill;
         const detailBody = await result.body();
         assert(detailBody.length < 100_000, "Detail response exceeds 100 KB");
-        const details = JSON.parse(detailBody.toString()) as { total: number; items: unknown[] };
+        const detailPayload: unknown = JSON.parse(detailBody.toString());
+        const details = reportPage("company", true).parse(detailPayload);
         await checkThemeContrast(page);
         assert.equal(details.total, 5000);
-        assert(details.items.length <= 20);
+        assert.equal(details.items.length, reportPageSize);
         assert((await page.locator("tbody tr").count()) <= 60);
         const cdp = await page.context().newCDPSession(page);
         await cdp.send("Performance.enable");
