@@ -18,6 +18,7 @@ module Auth.RBAC (
     hasPerm,
     loadRolePermissionCodes,
     loadRoles,
+    loadActiveMemberships,
     membershipMap,
     authSessionJson,
     formatFullName,
@@ -27,7 +28,7 @@ import qualified Auth.Permissions as Perm
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import qualified Data.Text as T
-import Database.Persist.Sql (fromSqlKey, toSqlKey)
+import Database.Persist.Sql (fromSqlKey, rawSql, toSqlKey)
 import Import
 
 sessionActorKey :: Text
@@ -273,12 +274,20 @@ formatFullName u =
     let combined = T.strip (userFirstName u <> " " <> userLastName u)
      in if T.null combined then userEmail u else combined
 
+loadActiveMemberships :: UserId -> DB [Entity Membership]
+loadActiveMemberships uid =
+    rawSql
+        "select ?? from current_membership as membership where user_id=? order by id"
+        [toPersistValue uid]
+
 loadRoles :: UserId -> DB [Entity Role]
 loadRoles uid = do
-    links <- selectList [MembershipUserId ==. uid] []
+    links <- loadActiveMemberships uid
     selectList [RoleId <-. map (membershipRoleId . entityVal) links] [Asc RoleId]
 
 membershipMap :: DB (Map UserId [RoleId])
 membershipMap = do
-    links <- selectList [] [Desc MembershipRoleId]
+    links <-
+        rawSql "select ?? from current_membership as membership order by role_id desc" [] ::
+            DB [Entity Membership]
     pure $ Map.fromListWith (++) [(membershipUserId l, [membershipRoleId l]) | Entity _ l <- links]

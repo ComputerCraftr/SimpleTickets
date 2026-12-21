@@ -11,7 +11,7 @@ declare
     group_no integer;
 begin
     select min(m.user_id) into strict actor_id
-    from membership m join role r on r.id = m.role_id where r.code = 'admin';
+    from current_membership m join role r on r.id = m.role_id where r.code = 'admin';
     if actor_id is null then raise exception 'Seed an administrator first'; end if;
     if exists (select from company where name like 'Scale Fixture %') then
         raise exception 'Scale fixture already exists';

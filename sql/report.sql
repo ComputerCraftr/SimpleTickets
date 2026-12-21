@@ -8,7 +8,7 @@ with params as not materialized (
            ?::bigint as page_start, ?::bigint as page_end
 ), grants as materialized (
     select m.user_id, u.company_id, sc.scope, p.code, us.site_location_id
-    from params z join membership m on m.user_id in (z.actor,z.effective_uid)
+    from params z join current_membership m on m.user_id in (z.actor,z.effective_uid)
     join "user" u on u.id=m.user_id and u.is_active
     join inventory_scope sc on sc.role_id=m.role_id
     join role_permission rp on rp.role_id=m.role_id

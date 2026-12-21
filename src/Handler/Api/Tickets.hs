@@ -41,7 +41,7 @@ validateMember :: [Text] -> Text -> UserId -> ReaderT SqlBackend Handler ()
 validateMember allowed message uid = do
     codes <-
         rawSql
-            "select r.code from \"user\" u join membership m on m.user_id=u.id join role r on r.id=m.role_id where u.id=? and u.is_active for share of u,m,r"
+            "select r.code from \"user\" u join current_membership m on m.user_id=u.id join role r on r.id=m.role_id where u.id=? and u.is_active for share of u,r"
             [toPersistValue uid] ::
             DB [Single Text]
     unless (any (\(Single code) -> code `elem` allowed) codes) $ lift $ invalidArgs [message]
@@ -287,6 +287,12 @@ postApiTicketsR = do
             Just bodyTxt -> do
                 msgTypeId <- fmap entityKey <$> getBy (UniqueThreadTypeName Defaults.messageThread)
                 authors <- loadRoles (fromMaybe effectiveUid resolvedRequesterId)
+                memberships <- loadActiveMemberships (fromMaybe effectiveUid resolvedRequesterId)
+                let evidence =
+                        ticketAuthor False authors >>= \role -> entityKey <$> find ((== role) . membershipRoleId . entityVal) memberships
+                memberships <- loadActiveMemberships effectiveUid
+                let evidence =
+                        ticketAuthor canManage (acRole ctx) >>= \role -> entityKey <$> find ((== role) . membershipRoleId . entityVal) memberships
                 threadId <-
                     insert
                         TicketThread
@@ -296,9 +302,10 @@ postApiTicketsR = do
                             , ticketThreadStatusId = resolvedStatusId
                             , ticketThreadAssignedToId = assignedId
                             , ticketThreadCreatedByUserId = resolvedRequesterId <|> Just effectiveUid
-                            , ticketThreadAuthorRole = ticketAuthor False authors
-                            , ticketThreadCreatedAt = createdTime
-                            , ticketThreadUpdatedAt = createdTime
+                            , ticketThreadAuthorRole = Nothing
+                            , ticketThreadAuthorMembership = evidence
+                            , ticketThreadCreatedAt = now
+                            , ticketThreadUpdatedAt = now
                             }
                 insertAttachments threadId (ctrAttachments req)
 
@@ -387,6 +394,7 @@ patchApiTicketR ticketId = do
                                     , ticketThreadAssignedToId = ticketAssignedToId existing
                                     , ticketThreadCreatedByUserId = Nothing
                                     , ticketThreadAuthorRole = Nothing
+                                    , ticketThreadAuthorMembership = Nothing
                                     , ticketThreadCreatedAt = now
                                     , ticketThreadUpdatedAt = now
                                     }
@@ -475,7 +483,8 @@ postApiTicketThreadsR ticketId = do
                             , ticketThreadStatusId = statusKey
                             , ticketThreadAssignedToId = assignedKey
                             , ticketThreadCreatedByUserId = Just effectiveUid
-                            , ticketThreadAuthorRole = ticketAuthor canManage (acRole ctx)
+                            , ticketThreadAuthorRole = Nothing
+                            , ticketThreadAuthorMembership = evidence
                             , ticketThreadCreatedAt = now
                             , ticketThreadUpdatedAt = now
                             }
@@ -647,6 +656,7 @@ loadTicketDetail includePrivateThreads tid = do
 
             userMap <- entityMap <$> if null userIds then return [] else selectList [UserId <-. userIds] []
 
+            membershipRoles <- entityMap <$> selectList [] []
             let summary = toSummaryDto statusMap priorityMap inboxMap siteMap addrMap compMap userMap tid t
                 coreDto =
                     TicketDetailCoreDto
@@ -659,7 +669,7 @@ loadTicketDetail includePrivateThreads tid = do
                         , tdcResponseTimeMins = ticketResponseTimeMins t
                         , tdcResolutionTimeMins = ticketResolutionTimeMins t
                         }
-                allThreadDtos = map (toThreadDto threadTypeMap statusMap roleMap userMap attMap) threadEnts
+                allThreadDtos = map (toThreadDto threadTypeMap statusMap roleMap membershipRoles userMap attMap) threadEnts
                 visibleDtos =
                     if includePrivateThreads
                         then allThreadDtos
@@ -698,7 +708,10 @@ loadSingleThread thId = do
                         ]
             let uIds = catMaybes [ticketThreadCreatedByUserId th, ticketThreadAssignedToId th]
             userMap <- entityMap <$> if null uIds then return [] else selectList [UserId <-. uIds] []
-            return $ Just $ toThreadDto threadTypeMap statusMap roleMap userMap attMap (Entity thId th)
+            membershipRoles <- entityMap <$> selectList [] []
+            return
+                $ Just
+                $ toThreadDto threadTypeMap statusMap roleMap membershipRoles userMap attMap (Entity thId th)
 
 toSummaryDto ::
     Map TicketStatusId TicketStatus ->
@@ -752,18 +765,23 @@ toThreadDto ::
     Map ThreadTypeId ThreadType ->
     Map TicketStatusId TicketStatus ->
     Map RoleId Role ->
+    Map MembershipId Membership ->
     Map UserId User ->
     Map TicketThreadId [TicketAttachmentDto] ->
     Entity TicketThread ->
     TicketThreadDto
-toThreadDto threadTypeMap statusMap roleMap userMap attMap (Entity k th) =
+toThreadDto threadTypeMap statusMap roleMap membershipRoles userMap attMap (Entity k th) =
     let mTt = ticketThreadThreadTypeId th >>= (`Map.lookup` threadTypeMap)
         ttName = maybe Defaults.messageThread threadTypeName mTt
         isVis = maybe True threadTypeIsDefaultVisible mTt
         mUser = ticketThreadCreatedByUserId th >>= (`Map.lookup` userMap)
         (aType, aName, aEmail, aRole) = case (mUser, isVis) of
             (Just u, _) ->
-                let mR = ticketThreadAuthorRole th >>= (\rid -> Map.lookup rid roleMap)
+                let mR =
+                        ( ticketThreadAuthorRole th
+                            <|> (ticketThreadAuthorMembership th >>= fmap membershipRoleId . (`Map.lookup` membershipRoles))
+                        )
+                            >>= (\rid -> Map.lookup rid roleMap)
                     rCode = fmap roleCode mR
                     rName = fmap roleName mR
                     kind = if rCode == Just Defaults.customerRoleCode then "customer" else "agent"

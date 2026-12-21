@@ -26,5 +26,6 @@ share
 insertAccount :: (MonadIO m) => [RoleId] -> User -> ReaderT SqlBackend m UserId
 insertAccount roles user = do
     uid <- insert user
-    insertMany_ (map (Membership uid) roles)
+    now <- liftIO getCurrentTime
+    insertMany_ [Membership uid role now Nothing False | role <- ordNub roles]
     pure uid

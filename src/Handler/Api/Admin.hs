@@ -533,7 +533,10 @@ patchApiAdminUserR targetUid = do
                         activeAdmins <- case mAdminRole of
                             Nothing -> return 0
                             Just (Entity adminRid _) -> do
-                                links <- selectList [MembershipRoleId ==. adminRid] []
+                                links <-
+                                    selectList
+                                        [MembershipRoleId ==. adminRid, MembershipGrantedAt <=. now, MembershipRevokedAt ==. Nothing]
+                                        []
                                 count [UserId <-. map (membershipUserId . entityVal) links, UserIsActive ==. True]
                         if activeAdmins <= 1
                             then return $ Left (status400, "Cannot demote or deactivate the last active admin.")
@@ -572,8 +575,13 @@ applyUserUpdate targetUid req mPassHash now = do
                         , (UserIsActive =.) <$> uurIsActive req
                         ]
             forM_ (uurRoleIds req) $ \ids -> do
-                deleteWhere [MembershipUserId ==. targetUid]
-                insertMany_ [Membership targetUid (toSqlKey rid) | rid <- ordNub ids]
+                active <- loadActiveMemberships targetUid
+                let requested = map toSqlKey (ordNub ids)
+                    existing = map (membershipRoleId . entityVal) active
+                forM_ active $ \(Entity key membership) ->
+                    unless (membershipRoleId membership `elem` requested) $ update key [MembershipRevokedAt =. Just now]
+                insertMany_
+                    [Membership targetUid role now Nothing False | role <- requested, role `notElem` existing]
             update targetUid (updates ++ [UserUpdatedAt =. now])
             case (uurSiteLocationIds req, uurPrimarySiteLocationId req) of
                 (Just siteIds, primary) -> replaceUserSites targetUid siteIds primary
