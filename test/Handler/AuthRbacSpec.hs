@@ -803,6 +803,18 @@ spec = withApp $ do
                 Just (Entity k _) -> return (fromSqlKey k :: Int64)
                 Nothing -> error "Missing seeded admin role"
 
+            request $ do
+                setMethod "PATCH"
+                setUrl (ApiAdminUserR adminUid)
+                addTokenFromCookie
+                addRequestHeader ("Content-Type", "application/json")
+                setRequestBody $ encode $ object ["roleIds" .= [custRoleRaw]]
+            statusIs 400
+            bodyContains "last active admin"
+            get ApiAuthMeR
+            statusIs 200
+            bodyContains "accounts.manage"
+
             -- Create a Company with a normalized primary office Address
             request $ do
                 setMethod "POST"
