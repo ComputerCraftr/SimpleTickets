@@ -4,6 +4,7 @@
 module Handler.AuthRbacSpec (spec) where
 
 import Application (makeFoundation, shutdownApp)
+import Auth.RBAC (loadActiveMemberships)
 import qualified Control.Exception as E
 import Data.Aeson (encode, object, (.=))
 import Database.Persist.Sql (fromSqlKey, toSqlKey)
@@ -916,6 +917,37 @@ spec = withApp $ do
             liftIO
                 $ sort (map (fromSqlKey . membershipRoleId . entityVal) memberships)
                 `shouldBe` sort [custRoleRaw, agentRoleRaw]
+            let setRoles roles = request $ do
+                    setMethod "PATCH"
+                    setUrl (ApiAdminUserR artUid)
+                    addTokenFromCookie
+                    addRequestHeader ("Content-Type", "application/json")
+                    setRequestBody $ encode $ object ["roleIds" .= (roles :: [Int64])]
+            setRoles [custRoleRaw]
+            statusIs 200
+            (allAfterRevoke, activeAfterRevoke) <- runDB $ do
+                allRows <- selectList [MembershipUserId ==. artUid] []
+                active <- loadActiveMemberships artUid
+                pure (allRows, active)
+            liftIO $ do
+                length allAfterRevoke `shouldBe` 2
+                map (membershipRoleId . entityVal) activeAfterRevoke `shouldBe` [toSqlKey custRoleRaw]
+            setRoles [custRoleRaw]
+            statusIs 200
+            unchangedCount <- runDB $ count [MembershipUserId ==. artUid]
+            liftIO $ unchangedCount `shouldBe` 2
+            setRoles [custRoleRaw, agentRoleRaw]
+            statusIs 200
+            regranted <-
+                runDB
+                    $ selectList
+                        [MembershipUserId ==. artUid, MembershipRoleId ==. toSqlKey agentRoleRaw]
+                        [Asc MembershipId]
+            liftIO $ do
+                length regranted `shouldBe` 2
+                isJust (membershipRevokedAt (entityVal (head regranted))) `shouldBe` True
+                membershipRevokedAt (entityVal (last regranted)) `shouldBe` Nothing
+
             artLinks <- runDB $ selectList [UserSiteLocationUserId ==. artUid] []
             liftIO $ do
                 length artLinks `shouldBe` (2 :: Int)

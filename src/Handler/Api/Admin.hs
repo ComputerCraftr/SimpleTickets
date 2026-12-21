@@ -534,9 +534,8 @@ patchApiAdminUserR targetUid = do
                             Nothing -> return 0
                             Just (Entity adminRid _) -> do
                                 links <-
-                                    selectList
-                                        [MembershipRoleId ==. adminRid, MembershipGrantedAt <=. now, MembershipRevokedAt ==. Nothing]
-                                        []
+                                    rawSql "select ?? from current_membership as membership where role_id=?" [toPersistValue adminRid] ::
+                                        DB [Entity Membership]
                                 count [UserId <-. map (membershipUserId . entityVal) links, UserIsActive ==. True]
                         if activeAdmins <= 1
                             then return $ Left (status400, "Cannot demote or deactivate the last active admin.")

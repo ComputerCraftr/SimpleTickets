@@ -22,6 +22,7 @@ import qualified Database.Defaults as Defaults
 import Database.Persist.Sql (Single (..), fromSqlKey, rawSql, toSqlKey)
 import Handler.Api.Admin (formatAddressSummary)
 import Handler.Api.Choices (lockedSite)
+import Handler.Api.HistoryRange (historyRange, utcBounds)
 import Handler.Api.Types
 import Import
 
@@ -330,14 +331,17 @@ getApiTicketR ticketId = do
                 $ sendStatusJSON status403
                 $ object
                     ["errors" .= (["Forbidden: you can only view your own tickets."] :: [Text])]
+            (start, end) <- utcBounds <$> historyRange
             mDetail <- runDB $ loadTicketDetail canViewAll ticketId
             case mDetail of
                 Nothing -> sendStatusJSON status404 $ object ["errors" .= (["Ticket not found."] :: [Text])]
-                Just dto -> returnJson $ object ["data" .= dto]
+                Just dto -> do
+                    let inRange thread = all (<= ttCreatedAt thread) start && all (> ttCreatedAt thread) end
+                    returnJson $ object ["data" .= dto{tdThreads = filter inRange (tdThreads dto)}]
 
 patchApiTicketR :: TicketId -> Handler Value
 patchApiTicketR ticketId = do
-    void $ requirePermission Perm.manageTickets
+    ctx <- requirePermission Perm.manageTickets
     req <- requireCheckJsonBody :: Handler UpdateTicketReq
     now <- liftIO getCurrentTime
 
@@ -383,7 +387,10 @@ patchApiTicketR ticketId = do
                     Just newSid | Just (toSqlKey newSid) /= ticketStatusRef existing -> do
                         mNewStatus <- get (toSqlKey newSid :: TicketStatusId)
                         evTypeId <- fmap entityKey <$> getBy (UniqueThreadTypeName Defaults.eventThread)
-                        let statusLabel = maybe "updated" ticketStatusName mNewStatus
+                        memberships <- loadActiveMemberships (entityKey (acEffective ctx))
+                        let evidence =
+                                ticketAuthor True (acRole ctx) >>= \role -> entityKey <$> find ((== role) . membershipRoleId . entityVal) memberships
+                            statusLabel = maybe "updated" ticketStatusName mNewStatus
                         void
                             $ insert
                                 TicketThread
@@ -392,9 +399,9 @@ patchApiTicketR ticketId = do
                                     , ticketThreadThreadTypeId = evTypeId
                                     , ticketThreadStatusId = Just (toSqlKey newSid)
                                     , ticketThreadAssignedToId = ticketAssignedToId existing
-                                    , ticketThreadCreatedByUserId = Nothing
+                                    , ticketThreadCreatedByUserId = Just (entityKey (acEffective ctx))
                                     , ticketThreadAuthorRole = Nothing
-                                    , ticketThreadAuthorMembership = Nothing
+                                    , ticketThreadAuthorMembership = evidence
                                     , ticketThreadCreatedAt = now
                                     , ticketThreadUpdatedAt = now
                                     }

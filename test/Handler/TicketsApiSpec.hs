@@ -4,6 +4,7 @@
 module Handler.TicketsApiSpec (spec) where
 
 import Data.Aeson (encode, object, (.=))
+import Data.Time (addDays)
 import Database.Persist.Sql (fromSqlKey)
 import TestImport
 
@@ -169,6 +170,37 @@ spec = withApp $ do
             statusIs 400
             threads <- runDB $ count [TicketThreadTicketId ==. tid]
             liftIO $ threads `shouldBe` 0
+
+        it "filters thread history by inclusive UTC day boundaries" $ do
+            (email, password) <- liftIO adminCredentials
+            loginViaApi email password
+            request $ do
+                setMethod "POST"
+                setUrl ApiTicketsR
+                addTokenFromCookie
+                addRequestHeader ("Content-Type", "application/json")
+                setRequestBody $ encode $ object ["subject" .= ("History" :: Text)]
+            statusIs 201
+            tid <- runDB $ do
+                Just (Entity tid _) <- selectFirst ([] :: [Filter Ticket]) []
+                pure tid
+            request $ do
+                setMethod "POST"
+                setUrl (ApiTicketThreadsR tid)
+                addTokenFromCookie
+                addRequestHeader ("Content-Type", "application/json")
+                setRequestBody $ encode $ object ["body" .= ("Today event" :: Text)]
+            statusIs 201
+            today <- utctDay <$> liftIO getCurrentTime
+            let tomorrow = addDays 1 today
+            get (ApiTicketR tid, [("start", tshow today), ("end", tshow today)])
+            statusIs 200
+            bodyContains "Today event"
+            get (ApiTicketR tid, [("start", tshow tomorrow), ("end", tshow tomorrow)])
+            statusIs 200
+            bodyNotContains "Today event"
+            get (ApiTicketR tid, [("start", tshow tomorrow), ("end", tshow today)])
+            statusIs 400
 
         it "rejects ticket creation with an empty subject" $ do
             (adminEmail, adminPass) <- liftIO adminCredentials
