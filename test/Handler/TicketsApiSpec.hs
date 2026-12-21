@@ -127,6 +127,37 @@ spec = withApp $ do
             get $ ApiTicketR tid
             statusIs 404
 
+        it "rejects stale selections without changing ticket data" $ do
+            (adminEmail, adminPass) <- liftIO adminCredentials
+            loginViaApi adminEmail adminPass
+            let send method route payload = request $ do
+                    setMethod method
+                    setUrl route
+                    addTokenFromCookie
+                    addRequestHeader ("Content-Type", "application/json")
+                    setRequestBody $ encode payload
+            send "POST" ApiTicketsR
+                $ object ["subject" .= ("Bad reference" :: Text), "priorityId" .= (999999 :: Int)]
+            statusIs 400
+            countAfterBad <- runDB $ count ([] :: [Filter Ticket])
+            liftIO $ countAfterBad `shouldBe` 0
+            send "POST" ApiTicketsR $ object ["subject" .= ("Valid reference" :: Text)]
+            statusIs 201
+            entries <- runDB $ selectList ([] :: [Filter Ticket]) []
+            let tid = case entries of
+                    [Entity key _] -> key
+                    _ -> error "Expected one ticket"
+            send "PATCH" (ApiTicketR tid)
+                $ object ["subject" .= ("Must not save" :: Text), "statusId" .= (999999 :: Int)]
+            statusIs 400
+            unchanged <- runDB $ getJust tid
+            liftIO $ ticketSubject unchanged `shouldBe` "Valid reference"
+            send "POST" (ApiTicketThreadsR tid)
+                $ object ["body" .= ("Message" :: Text), "threadTypeName" .= ("Missing type" :: Text)]
+            statusIs 400
+            threads <- runDB $ count [TicketThreadTicketId ==. tid]
+            liftIO $ threads `shouldBe` 0
+
         it "rejects ticket creation with an empty subject" $ do
             (adminEmail, adminPass) <- liftIO adminCredentials
             loginViaApi adminEmail adminPass

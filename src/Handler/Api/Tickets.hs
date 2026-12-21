@@ -24,6 +24,31 @@ import Handler.Api.Admin (formatAddressSummary)
 import Handler.Api.Types
 import Import
 
+-- Validate selected references inside the same transaction as their mutation.
+validateReference :: Text -> Maybe Int64 -> ReaderT SqlBackend Handler ()
+validateReference _ Nothing = pure ()
+validateReference table (Just key) = do
+    rows <-
+        rawSql ("select id from " <> table <> " where id=? for share") [toPersistValue key] ::
+            DB [Single Int64]
+    when (null rows)
+        $ lift
+        $ sendStatusJSON status400
+        $ object ["errors" .= (["The selected reference no longer exists."] :: [Text])]
+
+validateStaff :: Maybe Int64 -> ReaderT SqlBackend Handler ()
+validateStaff Nothing = pure ()
+validateStaff (Just key) = do
+    let uid = toSqlKey key :: UserId
+    validateReference "\"user\"" (Just key)
+    user <- get uid
+    roles <- loadRoles uid
+    unless
+        (maybe False userIsActive user && any ((`elem` Defaults.staffRoleCodes) . roleCode . entityVal) roles)
+        $ lift
+        $ sendStatusJSON status400
+        $ object ["errors" .= (["The selected assignee is not an active staff user."] :: [Text])]
+
 defaultPageSize, maximumPageSize :: Int
 defaultPageSize = 20
 maximumPageSize = 100
@@ -123,20 +148,36 @@ postApiTicketsR = do
         $ object
             ["errors" .= (["Ticket subject is required."] :: [Text])]
 
-    invalidReferences <- runDB $ do
-        site <- traverse (get . (toSqlKey :: Int64 -> SiteLocationId)) (ctrSiteLocationId req)
-        company <- traverse (get . (toSqlKey :: Int64 -> CompanyId)) (ctrCompanyId req)
-        return
-            $ maybe False (maybe True (not . siteLocationIsActive)) site
-            || maybe False isNothing company
-    when invalidReferences
-        $ sendStatusJSON status400
-        $ object ["errors" .= (["The selected site or company does not exist or is inactive."] :: [Text])]
-
     now <- liftIO getCurrentTime
     let createdTime = if canManage then fromMaybe now (ctrCreatedAt req) else now
 
     detail <- runDB $ do
+        mapM_
+            (uncurry validateReference)
+            [ ("ticket_status", if canManage then ctrStatusId req else Nothing)
+            , ("ticket_priority", ctrPriorityId req)
+            , ("ticket_type", ctrTypeId req)
+            , ("ticket_source", ctrSourceId req)
+            , ("inbox", ctrInboxId req)
+            , ("site_location", ctrSiteLocationId req)
+            , ("company", ctrCompanyId req)
+            ]
+        validateStaff (if canManage then ctrAssignedToId req else Nothing)
+        forM_ (ctrSiteLocationId req) $ \sid -> do
+            site <- get (toSqlKey sid :: SiteLocationId)
+            when (maybe True (not . siteLocationIsActive) site)
+                $ lift
+                $ sendStatusJSON status400
+                $ object ["errors" .= (["The selected site is inactive."] :: [Text])]
+        when canManage $ forM_ (ctrRequesterId req) $ \rid -> do
+            validateReference "\"user\"" (Just rid)
+            user <- get (toSqlKey rid :: UserId)
+            roles <- loadRoles (toSqlKey rid)
+            unless
+                (maybe False userIsActive user && any ((== Defaults.customerRoleCode) . roleCode . entityVal) roles)
+                $ lift
+                $ sendStatusJSON status400
+                $ object ["errors" .= (["The selected requester is not an active customer."] :: [Text])]
         resolvedRequesterId <-
             if not canManage
                 then return (Just effectiveUid)
@@ -290,16 +331,25 @@ patchApiTicketR :: TicketId -> Handler Value
 patchApiTicketR ticketId = do
     void $ requirePermission Perm.manageTickets
     req <- requireCheckJsonBody :: Handler UpdateTicketReq
-    case join (utrSiteLocationId req) of
-        Nothing -> return ()
-        Just sid -> do
-            site <- runDB $ get (toSqlKey sid :: SiteLocationId)
-            when (maybe True (not . siteLocationIsActive) site)
-                $ sendStatusJSON status400
-                $ object ["errors" .= (["The selected site does not exist or is inactive."] :: [Text])]
     now <- liftIO getCurrentTime
 
     mDetail <- runDB $ do
+        mapM_
+            (uncurry validateReference)
+            [ ("ticket_status", utrStatusId req)
+            , ("ticket_priority", utrPriorityId req)
+            , ("ticket_type", utrTypeId req)
+            , ("ticket_source", utrSourceId req)
+            , ("inbox", utrInboxId req)
+            , ("site_location", join $ utrSiteLocationId req)
+            ]
+        validateStaff (join $ utrAssignedToId req)
+        forM_ (join $ utrSiteLocationId req) $ \sid -> do
+            site <- get (toSqlKey sid :: SiteLocationId)
+            when (maybe True (not . siteLocationIsActive) site)
+                $ lift
+                $ sendStatusJSON status400
+                $ object ["errors" .= (["The selected site is inactive."] :: [Text])]
         mExisting <- get ticketId
         case mExisting of
             Nothing -> return Nothing
@@ -398,13 +448,24 @@ postApiTicketThreadsR ticketId = do
 
             now <- liftIO getCurrentTime
             mResult <- runDB $ do
+                when canManage $ do
+                    validateReference "thread_type" (cthrThreadTypeId req)
+                    validateReference "ticket_status" (cthrStatusId req)
+                    validateStaff (cthrAssignedToId req)
                 resolvedThreadTypeId <-
                     if not canManage
                         then fmap entityKey <$> getBy (UniqueThreadTypeName Defaults.messageThread)
                         else case cthrThreadTypeId req of
                             Just ttid -> return $ Just (toSqlKey ttid)
                             Nothing -> case nonEmptyTrim (cthrThreadTypeName req) of
-                                Just ttName -> fmap entityKey <$> getBy (UniqueThreadTypeName ttName)
+                                Just ttName -> do
+                                    found <- getBy (UniqueThreadTypeName ttName)
+                                    case found of
+                                        Nothing ->
+                                            lift
+                                                $ sendStatusJSON status400
+                                                $ object ["errors" .= (["The selected thread type does not exist."] :: [Text])]
+                                        Just (Entity key _) -> pure (Just key)
                                 Nothing -> fmap entityKey <$> getBy (UniqueThreadTypeName Defaults.messageThread)
 
                 let statusKey = if canManage then toSqlKey <$> cthrStatusId req else Nothing
