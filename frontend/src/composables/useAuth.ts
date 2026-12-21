@@ -1,13 +1,8 @@
 import { ref } from "vue";
 import { sessionSchema } from "../services/api";
 
-export interface AuthSession {
-    authenticated: boolean;
-    impersonating?: boolean;
-    permissions?: string[];
-    roles?: { id: number; code: string; name: string }[];
-    user?: { id?: number; name?: string; email?: string; roleCode?: string | null };
-}
+import type { z } from "zod";
+export type AuthSession = z.infer<typeof sessionSchema>;
 const session = ref<AuthSession>({ authenticated: false });
 
 export function useAuth() {
@@ -18,7 +13,8 @@ export function useAuth() {
                 cache: "no-store",
             });
             if (!response.ok) throw new Error("Unable to load your session.");
-            session.value = sessionSchema.parse((await response.json()) as unknown);
+            const body: unknown = await response.json();
+            session.value = sessionSchema.parse(body);
             return session.value;
         } catch (error) {
             session.value = { authenticated: false };

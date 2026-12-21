@@ -2,7 +2,7 @@
 import { permission, canAccessAdmin } from "./access";
 import { onMounted, onUnmounted, ref } from "vue";
 import { RouterLink, RouterView, useRouter } from "vue-router";
-import { requestJson, logout } from "./services/api";
+import { requestJson, logout, sessionSchema } from "./services/api";
 import { useAuth } from "./composables/useAuth";
 
 const { session } = useAuth();
@@ -23,7 +23,7 @@ async function signOut() {
 }
 async function stopImpersonating() {
     await sessionAction(
-        () => requestJson("/api/auth/impersonate/stop", { method: "POST" }),
+        () => requestJson("/api/auth/impersonate/stop", { method: "POST" }, sessionSchema),
         "/tickets",
     );
 }

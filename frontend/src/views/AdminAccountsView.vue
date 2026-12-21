@@ -3,54 +3,18 @@ import { z } from "zod";
 import { permission, auditPermissions, minimumPasswordLength } from "../access";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { requestJson } from "../services/api";
+import { requestJson, sessionSchema } from "../services/api";
 import { useAuth } from "../composables/useAuth";
 
-interface User {
-    id: number;
-    name: string;
-    firstName: string;
-    lastName: string;
-    email: string;
-    roleIds: number[];
-    companyId: number | null;
-    phone: string | null;
-    jobTitle: string | null;
-    siteLocations: { id: number; isPrimary: boolean }[];
-    roleName: string;
-    isActive: boolean;
-}
-interface Role {
-    scope: string;
-    id: number;
-    name: string;
-    permissionCodes: string[];
-}
-interface Permission {
-    code: string;
-    name: string;
-}
-interface AuditLog {
-    id: number;
-    actorName: string;
-    targetName: string;
-    reason: string | null;
-    startedAt: string;
-    endedAt: string | null;
-}
+type User = z.infer<typeof userSchema>;
+type Role = z.infer<typeof roleSchema>;
+type Permission = z.infer<typeof permissionSchema>;
+type AuditLog = z.infer<typeof logSchema>;
 const users = ref<User[]>([]);
 const roles = ref<Role[]>([]);
 const permissions = ref<Permission[]>([]);
 const logs = ref<AuditLog[]>([]);
-interface Address {
-    line1: string;
-    city: string;
-    line2?: string | null;
-    state?: string | null;
-    postalCode?: string | null;
-    country?: string | null;
-    timezone?: string | null;
-}
+type Address = z.infer<typeof addressSchema>;
 const extraFields = [
     ["line2", "Suite or unit"],
     ["state", "State or region"],
@@ -58,21 +22,8 @@ const extraFields = [
     ["country", "Country"],
     ["timezone", "Time zone"],
 ] as const;
-interface Company {
-    id: number;
-    name: string;
-    primaryAddress?: Address | null;
-}
-interface Site {
-    companyName: string;
-    id: number;
-    companyId: number;
-    name: string;
-    code: string;
-    isActive: boolean;
-    isPrimaryOffice: boolean;
-    address?: Address | null;
-}
+type Company = z.infer<typeof companySchema>;
+type Site = z.infer<typeof siteSchema>;
 const addressSchema = z.object({
     line1: z.string(),
     city: z.string(),
@@ -252,13 +203,17 @@ async function load() {
 }
 async function saveCompany(company: Company) {
     try {
-        await requestJson(`/api/admin/companies/${company.id}`, {
-            method: "PATCH",
-            body: JSON.stringify({
-                name: company.name,
-                primaryAddress: company.primaryAddress || undefined,
-            }),
-        });
+        await requestJson(
+            `/api/admin/companies/${company.id}`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({
+                    name: company.name,
+                    primaryAddress: company.primaryAddress || undefined,
+                }),
+            },
+            z.object({ data: companySchema }),
+        );
         await load();
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to update company.";
@@ -266,17 +221,21 @@ async function saveCompany(company: Company) {
 }
 async function saveSite(site: Site) {
     try {
-        await requestJson(`/api/admin/site-locations/${site.id}`, {
-            method: "PATCH",
-            body: JSON.stringify({
-                name: site.name,
-                code: site.code,
-                companyId: site.companyId,
-                isActive: site.isActive,
-                isPrimaryOffice: site.isPrimaryOffice,
-                address: site.address || undefined,
-            }),
-        });
+        await requestJson(
+            `/api/admin/site-locations/${site.id}`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({
+                    name: site.name,
+                    code: site.code,
+                    companyId: site.companyId,
+                    isActive: site.isActive,
+                    isPrimaryOffice: site.isPrimaryOffice,
+                    address: site.address || undefined,
+                }),
+            },
+            z.object({ data: siteSchema }),
+        );
         await load();
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to update site.";
@@ -284,16 +243,24 @@ async function saveSite(site: Site) {
 }
 async function createCompany() {
     try {
-        await requestJson("/api/companies", {
-            method: "POST",
-            body: JSON.stringify({
-                name: companyName.value,
-                primaryAddress:
-                    addressLine1.value && addressCity.value
-                        ? { ...office.value, line1: addressLine1.value, city: addressCity.value }
-                        : undefined,
-            }),
-        });
+        await requestJson(
+            "/api/companies",
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    name: companyName.value,
+                    primaryAddress:
+                        addressLine1.value && addressCity.value
+                            ? {
+                                  ...office.value,
+                                  line1: addressLine1.value,
+                                  city: addressCity.value,
+                              }
+                            : undefined,
+                }),
+            },
+            z.object({ data: companySchema }),
+        );
         office.value = {};
         companyName.value = addressLine1.value = addressCity.value = "";
         await load();
@@ -303,19 +270,23 @@ async function createCompany() {
 }
 async function createSite() {
     try {
-        await requestJson("/api/admin/site-locations", {
-            method: "POST",
-            body: JSON.stringify({
-                companyId: Number(siteCompanyId.value),
-                code: siteCode.value,
-                name: siteName.value,
-                isPrimaryOffice: sitePrimary.value,
-                address:
-                    siteLine1.value && siteCity.value
-                        ? { ...branch.value, line1: siteLine1.value, city: siteCity.value }
-                        : undefined,
-            }),
-        });
+        await requestJson(
+            "/api/admin/site-locations",
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    companyId: Number(siteCompanyId.value),
+                    code: siteCode.value,
+                    name: siteName.value,
+                    isPrimaryOffice: sitePrimary.value,
+                    address:
+                        siteLine1.value && siteCity.value
+                            ? { ...branch.value, line1: siteLine1.value, city: siteCity.value }
+                            : undefined,
+                }),
+            },
+            z.object({ data: siteSchema }),
+        );
         branch.value = {};
         siteName.value = siteCode.value = siteLine1.value = siteCity.value = "";
         sitePrimary.value = false;
@@ -327,25 +298,29 @@ async function createSite() {
 async function create() {
     error.value = "";
     try {
-        await requestJson("/api/admin/users", {
-            method: "POST",
-            body: JSON.stringify({
-                firstName: firstName.value,
-                lastName: lastName.value,
-                email: email.value,
-                password: password.value,
-                roleIds: roleIds.value,
-                companyId: createCompanyId.value,
-                siteLocationIds: createSiteIds.value,
-                primarySiteLocationId:
-                    createPrimarySiteId.value &&
-                    createSiteIds.value.includes(createPrimarySiteId.value)
-                        ? createPrimarySiteId.value
-                        : undefined,
-                jobTitle: createJobTitle.value || undefined,
-                phone: createPhone.value || undefined,
-            }),
-        });
+        await requestJson(
+            "/api/admin/users",
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    firstName: firstName.value,
+                    lastName: lastName.value,
+                    email: email.value,
+                    password: password.value,
+                    roleIds: roleIds.value,
+                    companyId: createCompanyId.value,
+                    siteLocationIds: createSiteIds.value,
+                    primarySiteLocationId:
+                        createPrimarySiteId.value &&
+                        createSiteIds.value.includes(createPrimarySiteId.value)
+                            ? createPrimarySiteId.value
+                            : undefined,
+                    jobTitle: createJobTitle.value || undefined,
+                    phone: createPhone.value || undefined,
+                }),
+            },
+            z.object({ data: userSchema }),
+        );
         createCompanyId.value = createPrimarySiteId.value = null;
         createSiteIds.value = [];
         createJobTitle.value = createPhone.value = "";
@@ -359,24 +334,28 @@ async function create() {
 async function saveUser(user: User) {
     error.value = "";
     try {
-        await requestJson(`/api/admin/users/${user.id}`, {
-            method: "PATCH",
-            body: JSON.stringify({
-                firstName: user.firstName,
-                lastName: user.lastName,
-                email: user.email,
-                roleIds: user.roleIds,
-                companyId: user.companyId,
-                phone: user.phone,
-                jobTitle: user.jobTitle,
-                siteLocationIds: selectedSites.value[user.id] ?? [],
-                primarySiteLocationId: selectedSites.value[user.id]?.find(
-                    (id) => id === primarySites.value[user.id],
-                ),
-                password: userPasswords.value[user.id] || undefined,
-                isActive: user.isActive,
-            }),
-        });
+        await requestJson(
+            `/api/admin/users/${user.id}`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({
+                    firstName: user.firstName,
+                    lastName: user.lastName,
+                    email: user.email,
+                    roleIds: user.roleIds,
+                    companyId: user.companyId,
+                    phone: user.phone,
+                    jobTitle: user.jobTitle,
+                    siteLocationIds: selectedSites.value[user.id] ?? [],
+                    primarySiteLocationId: selectedSites.value[user.id]?.find(
+                        (id) => id === primarySites.value[user.id],
+                    ),
+                    password: userPasswords.value[user.id] || undefined,
+                    isActive: user.isActive,
+                }),
+            },
+            z.object({ data: userSchema }),
+        );
         userPasswords.value[user.id] = "";
         await load();
     } catch (e) {
@@ -386,13 +365,17 @@ async function saveUser(user: User) {
 async function impersonate(id: number) {
     error.value = "";
     try {
-        await requestJson("/api/admin/impersonate", {
-            method: "POST",
-            body: JSON.stringify({
-                targetUserId: id,
-                reason: impersonationReason.value || undefined,
-            }),
-        });
+        await requestJson(
+            "/api/admin/impersonate",
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    targetUserId: id,
+                    reason: impersonationReason.value || undefined,
+                }),
+            },
+            sessionSchema,
+        );
         await router.push("/tickets");
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to impersonate account.";
@@ -401,10 +384,14 @@ async function impersonate(id: number) {
 async function saveRole(role: Role) {
     error.value = "";
     try {
-        await requestJson(`/api/admin/roles/${role.id}/permissions`, {
-            method: "PATCH",
-            body: JSON.stringify({ scope: role.scope, permissionCodes: role.permissionCodes }),
-        });
+        await requestJson(
+            `/api/admin/roles/${role.id}/permissions`,
+            {
+                method: "PATCH",
+                body: JSON.stringify({ scope: role.scope, permissionCodes: role.permissionCodes }),
+            },
+            z.object({ data: roleSchema.omit({ scope: true }) }),
+        );
         await load();
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to save permissions.";

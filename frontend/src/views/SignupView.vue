@@ -2,7 +2,7 @@
 import { minimumPasswordLength } from "../access";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { fetchSites, requestJson, type SiteLocation } from "../services/api";
+import { fetchSites, requestJson, sessionSchema, type SiteLocation } from "../services/api";
 
 const firstName = ref("");
 const lastName = ref("");
@@ -25,17 +25,21 @@ async function submit() {
     busy.value = true;
     error.value = "";
     try {
-        await requestJson("/api/auth/signup", {
-            method: "POST",
-            body: JSON.stringify({
-                firstName: firstName.value,
-                lastName: lastName.value,
-                email: email.value,
-                password: password.value,
-                companyName: siteLocationId.value ? undefined : companyName.value || undefined,
-                siteLocationId: siteLocationId.value ? Number(siteLocationId.value) : undefined,
-            }),
-        });
+        await requestJson(
+            "/api/auth/signup",
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    firstName: firstName.value,
+                    lastName: lastName.value,
+                    email: email.value,
+                    password: password.value,
+                    companyName: siteLocationId.value ? undefined : companyName.value || undefined,
+                    siteLocationId: siteLocationId.value ? Number(siteLocationId.value) : undefined,
+                }),
+            },
+            sessionSchema,
+        );
         await router.push("/tickets");
     } catch (e) {
         error.value = e instanceof Error ? e.message : "Unable to create your account.";

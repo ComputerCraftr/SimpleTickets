@@ -7,7 +7,8 @@ const requestJson = vi.hoisted(() =>
     vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(),
 );
 const push = vi.hoisted(() => vi.fn());
-vi.mock("../services/api", () => ({
+vi.mock("../services/api", async (original) => ({
+    ...(await original<typeof import("../services/api")>()),
     requestJson,
     fetchSites: vi
         .fn()

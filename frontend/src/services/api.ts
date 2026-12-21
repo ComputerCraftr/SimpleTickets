@@ -130,13 +130,7 @@ export async function requestJson<T>(
     url: string,
     init: RequestInit | undefined,
     decoder: z.ZodType<T>,
-): Promise<T>;
-export async function requestJson(url: string, init?: RequestInit): Promise<unknown>;
-export async function requestJson<T>(
-    url: string,
-    init?: RequestInit,
-    decoder?: z.ZodType<T>,
-): Promise<T | unknown> {
+): Promise<T> {
     const method = (init?.method || "GET").toUpperCase();
     const needsCsrf = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 
@@ -153,8 +147,7 @@ export async function requestJson<T>(
     });
 
     if (response.status === 204) {
-        if (decoder) return decoder.parse(undefined);
-        return undefined;
+        return decoder.parse(undefined);
     }
 
     let payload: unknown;
@@ -172,7 +165,7 @@ export async function requestJson<T>(
         throw new ApiError(response.status, errList);
     }
 
-    return decoder ? decoder.parse(payload) : payload;
+    return decoder.parse(payload);
 }
 
 export async function fetchMeta(): Promise<MetaResponse> {
@@ -241,9 +234,13 @@ export async function updateTicket(
 }
 
 export async function deleteTicket(ticketId: number): Promise<void> {
-    await requestJson(`/api/tickets/${ticketId}`, {
-        method: "DELETE",
-    });
+    await requestJson(
+        `/api/tickets/${ticketId}`,
+        {
+            method: "DELETE",
+        },
+        z.void(),
+    );
 }
 
 export async function createTicketThread(
@@ -270,30 +267,7 @@ export interface StatsFilters {
     companyId: string;
 }
 
-interface Counts {
-    openTickets: number;
-    resolvedTickets: number;
-}
-interface Distribution {
-    label: string;
-    count: number;
-}
-export interface Reports {
-    bySiteLocation: (Counts & {
-        siteName: string;
-        totalTickets: number;
-        avgResponseTimeMins: number | null;
-        avgResolutionTimeMins: number | null;
-    })[];
-    byCompany: (Counts & { companyName: string; totalTickets: number })[];
-    byAgent: (Counts & {
-        agentName: string;
-        totalAssigned: number;
-        avgResolutionTimeMins: number | null;
-    })[];
-    byPriority: Distribution[];
-    byStatus: Distribution[];
-}
+export type Reports = z.infer<typeof reportsSchema>;
 
 export function statsUrl(path: "calendar" | "reports" | "reports/csv", filters: StatsFilters) {
     const query = new URLSearchParams();
@@ -333,15 +307,10 @@ export async function login(email: string, password: string) {
 }
 
 export async function logout() {
-    await requestJson("/api/auth/logout", { method: "POST" });
+    await requestJson("/api/auth/logout", { method: "POST" }, z.void());
 }
 
-export interface SiteLocation {
-    id: number;
-    companyId: number;
-    companyName: string;
-    name: string;
-}
+export type SiteLocation = z.infer<typeof siteSchema>;
 
 export async function fetchSites(): Promise<SiteLocation[]> {
     const result = await requestJson(

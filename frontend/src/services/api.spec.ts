@@ -68,7 +68,11 @@ describe("requestJson", () => {
             .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
             .mockResolvedValue(Response.json({ ok: true }));
         vi.stubGlobal("fetch", fetchMock);
-        await requestJson("/api/example", { method: "POST", body: JSON.stringify({ x: 1 }) });
+        await requestJson(
+            "/api/example",
+            { method: "POST", body: JSON.stringify({ x: 1 }) },
+            z.object({ ok: z.boolean() }),
+        );
         const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
         expect(headers.get("X-Custom-CSRF")).toBe("hello world");
         expect(headers.get("Content-Type")).toBe("application/json");
@@ -80,7 +84,7 @@ describe("requestJson", () => {
             .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
             .mockResolvedValue(Response.json({}));
         vi.stubGlobal("fetch", fetchMock);
-        await requestJson("/api/example");
+        await requestJson("/api/example", undefined, z.object({}));
         expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("X-XSRF-TOKEN")).toBe(false);
     });
 
@@ -97,7 +101,9 @@ describe("requestJson", () => {
 
     it("returns undefined for a 204 response", async () => {
         vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
-        await expect(requestJson("/api/example", { method: "DELETE" })).resolves.toBeUndefined();
+        await expect(
+            requestJson("/api/example", { method: "DELETE" }, z.void()),
+        ).resolves.toBeUndefined();
     });
 
     it("reports structured and non-JSON HTTP errors", async () => {
@@ -112,10 +118,12 @@ describe("requestJson", () => {
                 )
                 .mockResolvedValueOnce(new Response("not json", { status: 502 })),
         );
-        const error = await requestJson("/api/example").catch((err: unknown) => err);
+        const error = await requestJson("/api/example", undefined, z.object({})).catch(
+            (err: unknown) => err,
+        );
         expect(error).toBeInstanceOf(ApiError);
         expect(error).toMatchObject({ status: 403, errors: ["Denied", "Try again"] });
-        await expect(requestJson("/api/example")).rejects.toMatchObject({
+        await expect(requestJson("/api/example", undefined, z.object({}))).rejects.toMatchObject({
             status: 502,
             errors: ["Request failed with status 502."],
         });

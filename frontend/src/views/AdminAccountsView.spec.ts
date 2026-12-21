@@ -66,9 +66,13 @@ describe("AdminAccountsView", () => {
             .find((form) => form.text().includes("Save Agent permissions"));
         await roleForm!.trigger("submit");
         await flushPromises();
-        expect(requestJson).toHaveBeenCalledWith("/api/admin/roles/1/permissions", {
-            method: "PATCH",
-            body: JSON.stringify({ permissionCodes: ["tickets.manage"] }),
-        });
+        expect(requestJson).toHaveBeenCalledWith(
+            "/api/admin/roles/1/permissions",
+            {
+                method: "PATCH",
+                body: JSON.stringify({ permissionCodes: ["tickets.manage"] }),
+            },
+            expect.anything(),
+        );
     });
 });
