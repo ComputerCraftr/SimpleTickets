@@ -72,7 +72,9 @@ try {
     assert.equal(new URL(page.url()).pathname, "/calendar");
     await page.getByRole("link", { name: "Inventory" }).click();
     await page.waitForURL("**/inventory");
-    await checkTheme(page);
+    // Exercise reload and preference changes once per stack. The large fixture
+    // has its own contrast checks on the populated report and error state.
+    if (process.env.SIMPLETICKETS_SCALE_TEST !== "1") await checkTheme(page);
     // Fixtures have no embedded separators. Check each detail and group total
     // for both report versions, across the actual browser downloads.
     async function verifyDownloads(
@@ -143,9 +145,12 @@ try {
         await page.getByLabel("From", { exact: true }).fill("2025-01-01");
         await page.getByLabel("Through").fill("2025-01-31");
         await page.getByLabel("Asset tag or name").fill("SCALE-");
-        const summary = page.waitForResponse((r) => r.url().includes("/api/reports/depreciation"));
+        const summary = page.waitForRequest((r) => r.url().includes("/api/reports/depreciation"));
         await page.getByRole("button", { name: "Run report" }).click();
-        const response = await summary;
+        const request = await summary;
+        const response = await request.response();
+        assert(response, request.failure()?.errorText ?? "Summary request failed");
+        assert.equal(response.status(), 200);
         const raw = await response.body();
         assert(raw.length < 100_000, "Summary response exceeds 100 KB");
         const payload: unknown = JSON.parse(raw.toString());
