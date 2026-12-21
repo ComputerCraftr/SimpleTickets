@@ -11,6 +11,41 @@ type Role = z.infer<typeof roleSchema>;
 type Permission = z.infer<typeof permissionSchema>;
 type AuditLog = z.infer<typeof logSchema>;
 const users = ref<User[]>([]);
+const membershipHistorySchema = z.object({
+    items: z.array(
+        z.object({
+            role: z.string(),
+            grantedAt: z.iso.datetime({ offset: true }),
+            revokedAt: z.iso.datetime({ offset: true }).nullable(),
+            imported: z.boolean(),
+        }),
+    ),
+    more: z.boolean(),
+});
+const historyUser = ref<number>();
+const historyStart = ref("");
+const historyEnd = ref("");
+const historyPage = ref(0);
+const membershipHistory = ref<z.infer<typeof membershipHistorySchema>>();
+const historyError = ref("");
+async function loadMembershipHistory(id: number, page = 0) {
+    historyUser.value = id;
+    historyError.value = "";
+    membershipHistory.value = undefined;
+    const query = new URLSearchParams({ page: String(page) });
+    if (historyStart.value) query.set("start", historyStart.value);
+    if (historyEnd.value) query.set("end", historyEnd.value);
+    try {
+        membershipHistory.value = await requestJson(
+            `/api/admin/users/${id}/memberships?${query}`,
+            undefined,
+            membershipHistorySchema,
+        );
+        historyPage.value = page;
+    } catch (e) {
+        historyError.value = e instanceof Error ? e.message : "Unable to load role history";
+    }
+}
 const roles = ref<Role[]>([]);
 const permissions = ref<Permission[]>([]);
 const logs = ref<AuditLog[]>([]);
@@ -605,6 +640,48 @@ onMounted(load);
             /></label>
             <ul>
                 <li v-for="user in users" :key="user.id">
+                    <button
+                        type="button"
+                        @click="
+                            historyStart = '';
+                            historyEnd = '';
+                            loadMembershipHistory(user.id);
+                        "
+                    >
+                        Role history for {{ user.name }}
+                    </button>
+                    <section
+                        v-if="historyUser === user.id"
+                        :aria-label="`Role history for ${user.name}`"
+                    >
+                        <form @submit.prevent="loadMembershipHistory(user.id)">
+                            <label>Roles from <input type="date" v-model="historyStart" /></label>
+                            <label>Roles through <input type="date" v-model="historyEnd" /></label>
+                            <button>Filter roles</button>
+                        </form>
+                        <p v-if="historyError" role="alert">{{ historyError }}</p>
+                        <ul>
+                            <li v-for="(entry, index) in membershipHistory?.items" :key="index">
+                                {{ entry.role }} ·
+                                {{
+                                    entry.imported ? "Start before import unknown" : entry.grantedAt
+                                }}
+                                · {{ entry.revokedAt || "Current" }}
+                            </li>
+                        </ul>
+                        <button
+                            v-if="historyPage > 0"
+                            @click="loadMembershipHistory(user.id, historyPage - 1)"
+                        >
+                            Previous roles
+                        </button>
+                        <button
+                            v-if="membershipHistory?.more"
+                            @click="loadMembershipHistory(user.id, historyPage + 1)"
+                        >
+                            Next roles
+                        </button>
+                    </section>
                     <form @submit.prevent="saveUser(user)">
                         <fieldset>
                             <legend>{{ user.name }}</legend>

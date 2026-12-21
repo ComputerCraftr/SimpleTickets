@@ -39,8 +39,10 @@ export const historySchema = z.object({
     book: count.nullish(),
     depreciation: count.nullish(),
     currency: currency.nullish(),
+    opening: count.nullish(),
     items: z.array(
         z.object({
+            role: z.string().nullable(),
             date: day,
             recorded,
             action: z.string(),

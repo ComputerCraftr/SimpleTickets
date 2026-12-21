@@ -184,6 +184,19 @@ function switchTab(t: string) {
     tab.value = t;
     attempt(search);
 }
+const historyStart = ref("");
+const historyEnd = ref("");
+async function filterHistory() {
+    if (!selected.value) return;
+    const query = new URLSearchParams();
+    if (historyStart.value) query.set("start", historyStart.value);
+    if (historyEnd.value) query.set("end", historyEnd.value);
+    history.value = await requestJson(
+        `/api/assets/${selected.value.id}/history?${query}`,
+        undefined,
+        historySchema,
+    );
+}
 async function open(id: number) {
     const asset = await requestJson("/api/assets/" + id, undefined, assetSchema);
     const log = asset.actions.includes("view")
@@ -193,6 +206,8 @@ async function open(id: number) {
     company.value = asset.company;
     await lookup();
     selected.value = asset;
+    historyStart.value = "";
+    historyEnd.value = "";
     history.value = log;
     name.value = asset.name;
     uid.value = asset.user;
@@ -588,6 +603,14 @@ onMounted(() => attempt(refresh));
             </form>
             <template v-if="history"
                 ><h3>Asset history</h3>
+                <form @submit.prevent="attempt(filterHistory)">
+                    <label>History from <input type="date" v-model="historyStart" /></label>
+                    <label>History through <input type="date" v-model="historyEnd" /></label>
+                    <button>Filter history</button>
+                </form>
+                <p v-if="history.opening != null">
+                    Opening value {{ money(history.opening, history.currency) }}
+                </p>
                 <p v-if="history.book != null">
                     Book value {{ money(history.book, history.currency) }} · Accumulated
                     depreciation {{ money(history.depreciation, history.currency) }}
@@ -615,6 +638,7 @@ onMounted(() => attempt(refresh));
                     <li v-for="(e, i) in history.items" :key="i">
                         <strong>{{ e.date }} · {{ e.action }}</strong> · {{ e.actor }} ·
                         {{ e.site }} · {{ e.user || "Unassigned" }}
+                        <span v-if="e.role">· {{ e.role }}</span>
                         <span v-if="e.amount != null">{{ money(e.amount, e.currency) }}</span>
                         {{ e.note }}
                         <span v-if="e.life && e.residual != null"
