@@ -926,6 +926,11 @@ spec = withApp $ do
                     setRequestBody $ encode $ object ["roleIds" .= (roles :: [Int64])]
             setRoles [custRoleRaw]
             statusIs 200
+            loginViaApi "art.agent2@example.org" "ArtPass12345!"
+            get ApiAuthMeR
+            statusIs 200
+            bodyNotContains "tickets.view_all"
+            loginViaApi adminEmail adminPass
             (allAfterRevoke, activeAfterRevoke) <- runDB $ do
                 allRows <- selectList [MembershipUserId ==. artUid] []
                 active <- loadActiveMemberships artUid
@@ -939,6 +944,11 @@ spec = withApp $ do
             liftIO $ unchangedCount `shouldBe` 2
             setRoles [custRoleRaw, agentRoleRaw]
             statusIs 200
+            loginViaApi "art.agent2@example.org" "ArtPass12345!"
+            get ApiAuthMeR
+            statusIs 200
+            bodyContains "tickets.view_all"
+            loginViaApi adminEmail adminPass
             regranted <-
                 runDB
                     $ selectList
