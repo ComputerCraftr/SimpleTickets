@@ -127,6 +127,25 @@ try {
         await page.getByRole("button", { name: "Sun", disabled: false }).waitFor();
         assert.equal(await page.getByRole("button", { pressed: true }).count(), 0);
         assert.equal(await page.locator('img[src*="/api/avatar/image"]').count(), 0);
+        if (origin.protocol === "http:") {
+            await page.getByRole("link", { name: "Administration" }).click();
+            await page.getByRole("tab", { name: "Accounts", exact: true }).click();
+            await page
+                .getByRole("button", { name: /^Role history for/ })
+                .first()
+                .click();
+            const roles = page.getByRole("region", { name: /^Role history for/ });
+            await roles.getByText(/Admin .*Current/).waitFor();
+            const day = new Date().toISOString().slice(0, 10);
+            await page.getByLabel("Roles from").fill(day);
+            await page.getByLabel("Roles through").fill(day);
+            const filtered = page.waitForResponse(
+                (r) => r.url().includes("/memberships?") && r.url().includes("start="),
+            );
+            await page.getByRole("button", { name: "Filter roles" }).click();
+            assert.equal((await filtered).status(), 200);
+            await roles.getByText(/Admin .*Current/).waitFor();
+        }
         console.log("Private profile passed preset, replacement, processed PNG and reset checks");
     }
     await page.getByRole("link", { name: "Statistics Calendar" }).click();
@@ -328,6 +347,17 @@ try {
         await page.getByLabel("Acquisition cost").fill("3650");
         await saved("Save financial details");
         await page.getByText(/Accumulated depreciation/).waitFor();
+        const day = new Date().toISOString().slice(0, 10);
+        await page.getByLabel("History from").fill(day);
+        await page.getByLabel("History through").fill(day);
+        const filtered = page.waitForResponse((r) => r.url().includes("/history?start="));
+        await click("Filter history");
+        assert.equal((await filtered).status(), 200);
+        await page
+            .locator("ol li")
+            .filter({ hasText: "accept" })
+            .filter({ hasText: "Admin" })
+            .waitFor();
         await click("Reports");
         await click("Run report");
         await page.getByText(/3,640/).first().waitFor();

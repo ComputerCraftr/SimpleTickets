@@ -184,6 +184,7 @@ function switchTab(t: string) {
     tab.value = t;
     attempt(search);
 }
+const hasDamage = ref(false);
 const historyStart = ref("");
 const historyEnd = ref("");
 async function filterHistory() {
@@ -209,6 +210,7 @@ async function open(id: number) {
     historyStart.value = "";
     historyEnd.value = "";
     history.value = log;
+    hasDamage.value = log?.items.some((event) => event.action === "damage") ?? false;
     name.value = asset.name;
     uid.value = asset.user;
 }
@@ -577,11 +579,7 @@ onMounted(() => attempt(refresh));
                 <button>Save financial details</button>
             </form>
             <form
-                v-if="
-                    !selected.pending &&
-                    editable('approve') &&
-                    history?.items.some((e) => e.action === 'damage')
-                "
+                v-if="!selected.pending && editable('approve') && hasDamage"
                 @submit.prevent="change('approve')"
             >
                 <label
@@ -638,7 +636,7 @@ onMounted(() => attempt(refresh));
                     <li v-for="(e, i) in history.items" :key="i">
                         <strong>{{ e.date }} · {{ e.action }}</strong> · {{ e.actor }} ·
                         {{ e.site }} · {{ e.user || "Unassigned" }}
-                        <span v-if="e.role">· {{ e.role }}</span>
+                        <span>· {{ e.role ?? "Role unknown" }}</span>
                         <span v-if="e.amount != null">{{ money(e.amount, e.currency) }}</span>
                         {{ e.note }}
                         <span v-if="e.life && e.residual != null"
