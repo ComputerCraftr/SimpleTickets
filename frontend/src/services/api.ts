@@ -1,5 +1,6 @@
+import { z } from "zod";
+import * as schema from "./ticketSchemas";
 import type {
-    CalendarStatsResponse,
     CreateThreadPayload,
     CreateTicketPayload,
     MetaResponse,
@@ -9,6 +10,50 @@ import type {
     TicketThread,
     UpdateTicketPayload,
 } from "../types/tickets";
+
+const siteSchema = z.object({
+    id: z.number(),
+    companyId: z.number(),
+    companyName: z.string(),
+    name: z.string(),
+});
+export const sessionSchema = z.object({
+    authenticated: z.boolean(),
+    impersonating: z.boolean().optional(),
+    permissions: z.string().array().optional(),
+    roles: z.object({ id: z.number(), code: z.string(), name: z.string() }).array().optional(),
+    user: z
+        .object({
+            id: z.number().optional(),
+            name: z.string().optional(),
+            email: z.string().optional(),
+            roleCode: z.string().nullish(),
+        })
+        .optional(),
+});
+const counts = { openTickets: z.number(), resolvedTickets: z.number() };
+const reportsSchema = z.object({
+    bySiteLocation: z
+        .object({
+            ...counts,
+            siteName: z.string(),
+            totalTickets: z.number(),
+            avgResponseTimeMins: z.number().nullable(),
+            avgResolutionTimeMins: z.number().nullable(),
+        })
+        .array(),
+    byCompany: z.object({ ...counts, companyName: z.string(), totalTickets: z.number() }).array(),
+    byAgent: z
+        .object({
+            ...counts,
+            agentName: z.string(),
+            totalAssigned: z.number(),
+            avgResolutionTimeMins: z.number().nullable(),
+        })
+        .array(),
+    byPriority: z.object({ label: z.string(), count: z.number() }).array(),
+    byStatus: z.object({ label: z.string(), count: z.number() }).array(),
+});
 
 const csrfHeaderMeta = "csrf-header";
 const csrfCookieMeta = "csrf-cookie";
@@ -35,8 +80,12 @@ function getCookie(name: string): string | null {
 export async function bootstrapCsrf(): Promise<void> {
     const response = await fetch("/api/csrf", { credentials: "same-origin", cache: "no-store" });
     if (!response.ok) throw new Error("Unable to initialize the session");
-    const names: { header: string; cookie: string } = await response.json();
+    const names: unknown = await response.json();
     if (
+        !names ||
+        typeof names !== "object" ||
+        !("header" in names) ||
+        !("cookie" in names) ||
         typeof names.header !== "string" ||
         !/^X-[A-Za-z0-9-]+$/i.test(names.header) ||
         typeof names.cookie !== "string" ||
@@ -77,16 +126,25 @@ export class ApiError extends Error {
     }
 }
 
-export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function requestJson<T>(
+    url: string,
+    init: RequestInit | undefined,
+    decoder: z.ZodType<T>,
+): Promise<T>;
+export async function requestJson(url: string, init?: RequestInit): Promise<unknown>;
+export async function requestJson<T>(
+    url: string,
+    init?: RequestInit,
+    decoder?: z.ZodType<T>,
+): Promise<T | unknown> {
     const method = (init?.method || "GET").toUpperCase();
     const needsCsrf = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
 
-    const headers: Record<string, string> = {
-        Accept: "application/json",
-        ...(init?.body ? { "Content-Type": "application/json" } : {}),
-        ...(needsCsrf ? csrfHeaders() : {}),
-        ...(init?.headers as Record<string, string> | undefined),
-    };
+    const headers = new Headers(init?.headers);
+    if (!headers.has("Accept")) headers.set("Accept", "application/json");
+    if (init?.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    if (needsCsrf)
+        for (const [key, value] of Object.entries(csrfHeaders())) headers.set(key, value);
 
     const response = await fetch(url, {
         credentials: "same-origin",
@@ -95,7 +153,8 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
     });
 
     if (response.status === 204) {
-        return undefined as T;
+        if (decoder) return decoder.parse(undefined);
+        return undefined;
     }
 
     let payload: unknown;
@@ -106,21 +165,18 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
     }
 
     if (!response.ok) {
-        const errList =
-            payload &&
-            typeof payload === "object" &&
-            "errors" in payload &&
-            Array.isArray((payload as { errors: unknown[] }).errors)
-                ? (payload as { errors: unknown[] }).errors.map(String)
-                : [`Request failed with status ${response.status}.`];
+        const errors = z.object({ errors: z.string().array() }).safeParse(payload);
+        const errList = errors.success
+            ? errors.data.errors
+            : [`Request failed with status ${response.status}.`];
         throw new ApiError(response.status, errList);
     }
 
-    return payload as T;
+    return decoder ? decoder.parse(payload) : payload;
 }
 
 export async function fetchMeta(): Promise<MetaResponse> {
-    return requestJson<MetaResponse>("/api/meta");
+    return requestJson("/api/meta", undefined, schema.MetaResponseSchema);
 }
 
 export async function searchTickets(
@@ -141,19 +197,31 @@ export async function searchTickets(
     if (params.perPage) query.set("perPage", String(params.perPage));
 
     const qs = query.toString();
-    return requestJson<PaginatedTicketsResponse>(`/api/tickets${qs ? `?${qs}` : ""}`);
+    return requestJson(
+        `/api/tickets${qs ? `?${qs}` : ""}`,
+        undefined,
+        schema.PaginatedTicketsResponseSchema,
+    );
 }
 
 export async function fetchTicketDetail(ticketId: number): Promise<TicketDetail> {
-    const res = await requestJson<{ data: TicketDetail }>(`/api/tickets/${ticketId}`);
+    const res = await requestJson(
+        `/api/tickets/${ticketId}`,
+        undefined,
+        z.object({ data: schema.TicketDetailSchema }),
+    );
     return res.data;
 }
 
 export async function createTicket(payload: CreateTicketPayload): Promise<TicketDetail> {
-    const res = await requestJson<{ data: TicketDetail }>("/api/tickets", {
-        method: "POST",
-        body: JSON.stringify(payload),
-    });
+    const res = await requestJson(
+        "/api/tickets",
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+        z.object({ data: schema.TicketDetailSchema }),
+    );
     return res.data;
 }
 
@@ -161,15 +229,19 @@ export async function updateTicket(
     ticketId: number,
     payload: UpdateTicketPayload,
 ): Promise<TicketDetail> {
-    const res = await requestJson<{ data: TicketDetail }>(`/api/tickets/${ticketId}`, {
-        method: "PATCH",
-        body: JSON.stringify(payload),
-    });
+    const res = await requestJson(
+        `/api/tickets/${ticketId}`,
+        {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+        },
+        z.object({ data: schema.TicketDetailSchema }),
+    );
     return res.data;
 }
 
 export async function deleteTicket(ticketId: number): Promise<void> {
-    await requestJson<void>(`/api/tickets/${ticketId}`, {
+    await requestJson(`/api/tickets/${ticketId}`, {
         method: "DELETE",
     });
 }
@@ -178,10 +250,14 @@ export async function createTicketThread(
     ticketId: number,
     payload: CreateThreadPayload,
 ): Promise<TicketThread> {
-    const res = await requestJson<{ data: TicketThread }>(`/api/tickets/${ticketId}/threads`, {
-        method: "POST",
-        body: JSON.stringify(payload),
-    });
+    const res = await requestJson(
+        `/api/tickets/${ticketId}/threads`,
+        {
+            method: "POST",
+            body: JSON.stringify(payload),
+        },
+        z.object({ data: schema.TicketThreadSchema }),
+    );
     return res.data;
 }
 
@@ -221,27 +297,43 @@ export interface Reports {
 
 export function statsUrl(path: "calendar" | "reports" | "reports/csv", filters: StatsFilters) {
     const query = new URLSearchParams();
-    for (const [key, value] of Object.entries(filters)) {
+    for (const key of [
+        "start",
+        "end",
+        "inboxId",
+        "priorityId",
+        "siteLocationId",
+        "companyId",
+    ] as const) {
+        const value = filters[key];
         if (value) query.set(key, value);
     }
     return `/api/stats/${path}?${query}`;
 }
 export function fetchCalendarStats(filters: StatsFilters) {
-    return requestJson<CalendarStatsResponse>(statsUrl("calendar", filters));
+    return requestJson(
+        statsUrl("calendar", filters),
+        undefined,
+        schema.CalendarStatsResponseSchema,
+    );
 }
 export function fetchReports(filters: StatsFilters) {
-    return requestJson<Reports>(statsUrl("reports", filters));
+    return requestJson(statsUrl("reports", filters), undefined, reportsSchema);
 }
 
 export async function login(email: string, password: string) {
-    return requestJson<import("../composables/useAuth").AuthSession>("/api/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-    });
+    return requestJson(
+        "/api/auth/login",
+        {
+            method: "POST",
+            body: JSON.stringify({ email, password }),
+        },
+        sessionSchema,
+    );
 }
 
 export async function logout() {
-    await requestJson<void>("/api/auth/logout", { method: "POST" });
+    await requestJson("/api/auth/logout", { method: "POST" });
 }
 
 export interface SiteLocation {
@@ -252,6 +344,10 @@ export interface SiteLocation {
 }
 
 export async function fetchSites(): Promise<SiteLocation[]> {
-    const result = await requestJson<{ items: SiteLocation[] }>("/api/site-locations");
+    const result = await requestJson(
+        "/api/site-locations",
+        undefined,
+        z.object({ items: siteSchema.array() }),
+    );
     return result.items;
 }

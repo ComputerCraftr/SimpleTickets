@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { z } from "zod";
 import { permission, auditPermissions, minimumPasswordLength } from "../access";
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -72,6 +73,74 @@ interface Site {
     isPrimaryOffice: boolean;
     address?: Address | null;
 }
+const addressSchema = z.object({
+    line1: z.string(),
+    city: z.string(),
+    line2: z.string().nullish(),
+    state: z.string().nullish(),
+    postalCode: z.string().nullish(),
+    country: z.string().nullish(),
+    timezone: z.string().nullish(),
+});
+const companySchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    primaryAddress: addressSchema.nullish(),
+});
+const siteSchema = z.object({
+    id: z.number(),
+    companyId: z.number(),
+    companyName: z
+        .string()
+        .nullable()
+        .transform((v) => v ?? ""),
+    name: z.string(),
+    code: z.string(),
+    isActive: z.boolean(),
+    isPrimaryOffice: z.boolean(),
+    address: addressSchema.nullish(),
+});
+const userSchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    firstName: z.string(),
+    lastName: z.string(),
+    email: z.string(),
+    roleIds: z.number().array(),
+    companyId: z.number().nullable(),
+    phone: z.string().nullable(),
+    jobTitle: z.string().nullable(),
+    siteLocations: z.object({ id: z.number(), isPrimary: z.boolean() }).array(),
+    roleName: z
+        .string()
+        .nullable()
+        .transform((v) => v ?? ""),
+    isActive: z.boolean(),
+});
+const roleSchema = z.object({
+    id: z.number(),
+    name: z.string(),
+    scope: z
+        .string()
+        .nullable()
+        .transform((v) => v ?? ""),
+    permissionCodes: z.string().array(),
+});
+const permissionSchema = z.object({ code: z.string(), name: z.string() });
+const logSchema = z.object({
+    id: z.number(),
+    actorName: z
+        .string()
+        .nullable()
+        .transform((v) => v ?? ""),
+    targetName: z
+        .string()
+        .nullable()
+        .transform((v) => v ?? ""),
+    reason: z.string().nullable(),
+    startedAt: z.string(),
+    endedAt: z.string().nullable(),
+});
 const userPasswords = ref<Record<number, string>>({});
 const selectedSites = ref<Record<number, number[]>>({});
 const primarySites = ref<Record<number, number | null>>({});
@@ -136,24 +205,44 @@ async function load() {
         const manageSites = grants.includes(permission.manageSites);
         const manageAccounts = grants.includes(permission.manageAccounts);
         if (manageSites || manageAccounts) {
-            companies.value = (await requestJson<{ items: Company[] }>("/api/companies")).items;
+            companies.value = (
+                await requestJson(
+                    "/api/companies",
+                    undefined,
+                    z.object({ items: companySchema.array() }),
+                )
+            ).items;
             const sitesUrl = manageSites ? "/api/admin/site-locations" : "/api/site-locations";
-            sites.value = (await requestJson<{ items: Site[] }>(sitesUrl)).items;
+            sites.value = (
+                await requestJson(sitesUrl, undefined, z.object({ items: siteSchema.array() }))
+            ).items;
         }
         if (grants.some((p) => auditPermissions.includes(p))) {
             logs.value = (
-                await requestJson<{ items: AuditLog[] }>("/api/admin/impersonation-logs")
+                await requestJson(
+                    "/api/admin/impersonation-logs",
+                    undefined,
+                    z.object({ items: logSchema.array() }),
+                )
             ).items;
         }
         if (!manageAccounts) return;
-        users.value = (await requestJson<{ items: User[] }>("/api/admin/users")).items;
+        users.value = (
+            await requestJson(
+                "/api/admin/users",
+                undefined,
+                z.object({ items: userSchema.array() }),
+            )
+        ).items;
         for (const user of users.value) {
             selectedSites.value[user.id] = user.siteLocations.map((site) => site.id);
             primarySites.value[user.id] =
                 user.siteLocations.find((site) => site.isPrimary)?.id ?? null;
         }
-        const result = await requestJson<{ roles: Role[]; permissions: Permission[] }>(
+        const result = await requestJson(
             "/api/admin/roles",
+            undefined,
+            z.object({ roles: roleSchema.array(), permissions: permissionSchema.array() }),
         );
         roles.value = result.roles;
         permissions.value = result.permissions;

@@ -36,7 +36,7 @@ export interface AgentItem {
     id: number;
     name: string;
     email: string | null;
-    role: string;
+    roleCode: string | null;
 }
 
 export interface CustomerItem {
@@ -58,7 +58,7 @@ export interface CompanyItem {
 }
 
 export interface MetaResponse {
-    siteLocations?: { id: number; name: string; companyId: number; companyName?: string }[];
+    siteLocations?: { id: number; name: string; companyId: number; companyName?: string | null }[];
     statuses: TicketStatusItem[];
     priorities: TicketPriorityItem[];
     types: TicketTypeItem[];

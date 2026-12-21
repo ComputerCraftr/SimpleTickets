@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, bootstrapCsrf, requestJson } from "./api";
 
@@ -11,6 +12,11 @@ afterEach(() => {
 });
 
 describe("bootstrapCsrf", () => {
+    it("rejects malformed bootstrap objects", async () => {
+        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(null)));
+        await expect(bootstrapCsrf()).rejects.toThrow("Invalid session bootstrap");
+    });
+
     it("updates existing metadata when the session is initialized again", async () => {
         document.cookie = "custom-token=first; path=/";
         document.cookie = "X-XSRF-TOKEN=second; path=/";
@@ -59,28 +65,34 @@ describe("requestJson", () => {
         );
         document.cookie = "custom-token=hello%20world; path=/";
         const fetchMock = vi
-            .fn()
-            .mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+            .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+            .mockResolvedValue(Response.json({ ok: true }));
         vi.stubGlobal("fetch", fetchMock);
         await requestJson("/api/example", { method: "POST", body: JSON.stringify({ x: 1 }) });
-        expect(fetchMock).toHaveBeenCalledWith(
-            "/api/example",
-            expect.objectContaining({
-                credentials: "same-origin",
-                headers: expect.objectContaining({
-                    "X-Custom-CSRF": "hello world",
-                    "Content-Type": "application/json",
-                }),
-            }),
-        );
+        const headers = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+        expect(headers.get("X-Custom-CSRF")).toBe("hello world");
+        expect(headers.get("Content-Type")).toBe("application/json");
     });
 
     it("does not send a CSRF token on GET", async () => {
         document.cookie = "X-XSRF-TOKEN=secret; path=/";
-        const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+        const fetchMock = vi
+            .fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>()
+            .mockResolvedValue(Response.json({}));
         vi.stubGlobal("fetch", fetchMock);
         await requestJson("/api/example");
-        expect(fetchMock.mock.calls[0]![1].headers).not.toHaveProperty("X-XSRF-TOKEN");
+        expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).has("X-XSRF-TOKEN")).toBe(false);
+    });
+
+    it("rejects malformed and missing decoded data", async () => {
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce(Response.json({ count: "invalid" }))
+            .mockResolvedValueOnce(new Response(null, { status: 204 }));
+        vi.stubGlobal("fetch", fetchMock);
+        const contract = z.object({ count: z.number() });
+        await expect(requestJson("/api/example", undefined, contract)).rejects.toThrow();
+        await expect(requestJson("/api/example", undefined, contract)).rejects.toThrow();
     });
 
     it("returns undefined for a 204 response", async () => {
