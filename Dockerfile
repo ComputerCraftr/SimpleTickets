@@ -65,7 +65,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=export-dependencies /usr/local/bin/node /usr/local/bin/node
 COPY --from=export-dependencies /app/frontend/node_modules /app/frontend/node_modules
-COPY --chown=0:33 --chmod=0440 scripts/asset-export.cjs /app/frontend/asset-export.cjs
+COPY --chown=0:33 --chmod=0440 frontend/asset-export.mts /app/frontend/asset-export.mts
 # The browser bundle stays in Nginx. Node runs the bounded export worker.
 COPY --from=backend-build --chown=0:33 /app/bin/simple-tickets ./bin/simple-tickets
 RUN node --version && chgrp -R 33 /app \

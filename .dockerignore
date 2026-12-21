@@ -27,4 +27,4 @@
 !config/nginx/docker-entrypoint-tls.sh
 !frontend/compress.ts
 !config/nginx/encoding.js
-!scripts/asset-export.cjs
+!frontend/asset-export.mts

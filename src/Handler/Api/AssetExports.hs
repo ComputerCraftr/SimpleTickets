@@ -47,7 +47,7 @@ sendExport format _ rows = do
                             Timeout.timeout (30 * 1000000)
                                 $ P.readProcessWithExitCode
                                     "node"
-                                    ["--max-old-space-size=128", "/app/frontend/asset-export.cjs", unpack format, input, output]
+                                    ["--max-old-space-size=128", "/app/frontend/asset-export.mts", unpack format, input, output]
                                     ""
                         case done of
                             Just (Exit.ExitSuccess, _, _) -> do
