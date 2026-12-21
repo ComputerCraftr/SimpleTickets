@@ -8,9 +8,16 @@ if [[ ! $port =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)); then
     echo 'Invalid browser port' >&2
     exit 1
 fi
-for command in unshare ip socat; do
-    command -v "$command" >/dev/null || { echo "Browser isolation requires $command" >&2; exit 1; }
-done
+# Probe before starting Node. Never repeat a failed browser session.
+if ! command -v socat >/dev/null || ! unshare -Urn ip link set lo up 2>/dev/null; then
+    if [[ ${SIMPLETICKETS_BROWSER_ISOLATION:-auto} == 1 ]]; then
+        echo 'Browser isolation requires socat, ip and permission to run unshare -Urn' >&2
+        exit 1
+    fi
+    echo 'Browser network namespaces unavailable. Using host networking.' >&2
+    exec "$@"
+fi
+echo 'Running browser checks in a private loopback namespace.' >&2
 socket_dir=$(mktemp -d)
 export socket_dir port
 socat UNIX-LISTEN:"$socket_dir/endpoint",fork TCP4:127.0.0.1:"$port" &

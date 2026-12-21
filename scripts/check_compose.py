@@ -32,12 +32,15 @@ printf 'local-token' > /var/www/certbot/.well-known/acme-challenge/check
 
 def browser_command(origin: str) -> list[str]:
     command = ["node", "frontend/check-browser.ts", origin]
-    if os.environ.get("SIMPLETICKETS_BROWSER_ISOLATION") == "1":
-        port = urlsplit(origin).port
-        if port is None:
-            raise ValueError("Browser isolation requires an explicit port")
-        return ["scripts/browser-isolated.sh", str(port), *command]
-    return command
+    mode = os.environ.get("SIMPLETICKETS_BROWSER_ISOLATION", "auto")
+    if mode == "0":
+        return command
+    if mode not in {"1", "auto"}:
+        raise ValueError("SIMPLETICKETS_BROWSER_ISOLATION must be auto, 0 or 1")
+    port = urlsplit(origin).port
+    if port is None:
+        raise ValueError("Browser isolation requires an explicit port")
+    return ["scripts/browser-isolated.sh", str(port), *command]
 
 
 def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
