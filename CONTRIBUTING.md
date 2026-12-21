@@ -113,6 +113,8 @@ To generate a separate upstream Yesod scaffold, run `./initialize_project.sh new
 
 Review formatting separately from behavioral changes. The quality script reads Git-tracked and unignored new paths. Dependency trees, generated builds, secrets and local caches are ignored. Lockfiles and the binary favicon are excluded from text formatting. Commit lockfile updates with dependency changes.
 
+The ExcelJS overrides pin patched versions of glob, unzipper and uuid. Keep the streaming XLSX test and Compose download checks when updating them. Archiver 7 rejected the input streams produced by ExcelJS 4.4.0 in our worker. Revisit the overrides when ExcelJS updates its dependencies. Run `npm --prefix frontend audit` and `npm --prefix frontend audit --omit=dev` after a clean install.
+
 ### Pull request enforcement
 
 [SimpleTickets CI](.github/workflows/quality.yml) runs on pull requests, merge groups and pushes to `main` and `codex/**`. The aggregate **SimpleTickets required** check succeeds only when both quality and backend jobs succeed. The workflow uses read-only repository permissions.
