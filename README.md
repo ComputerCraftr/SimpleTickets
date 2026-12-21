@@ -63,9 +63,9 @@ Production requires TLS 1.3 clients. The same minimum applies to the private mTL
 
 Install Python 3.11 or newer and OpenSSL on the host for certificate setup. Use a separate host or Compose project for production. Point the public DNS name to the host. Make TCP ports 80 and 443 reachable and allow UDP 443 for HTTP/3. The standalone HTTP-01 listener needs port 80 free during bootstrap. Review the [CIS NGINX v3.1.0 checklist](docs/CIS.md) and the deployment-specific items before accepting traffic.
 
-1. Copy `.env.example` to a new `.env` with mode 600. Set `ADMIN_NETWORK` to the trusted administrator IP or CIDR seen by the edge proxy. Verify the source address before deploying behind NAT. Access to `/admin` and `/api/admin/` requires that network as well as application permissions. Set `DOMAIN_NAME`, `CERTBOT_EMAIL`, `YESOD_ADMIN_EMAIL`, `YESOD_ADMIN_PASSWORD`, `POSTGRES_PASSWORD` and `SIMPLETICKETS_APP_DB_PASSWORD`. Use a different random password for each account and keep the file private. The app reads its own database and administrator bootstrap settings on every start.
+1. Copy `.env.example` to a new `.env` with mode 600. Set `ADMIN_NETWORK` to the trusted administrator IP or CIDR seen by the edge proxy. Verify the source address before deploying behind NAT. Access to `/admin` and `/api/admin/` requires that network as well as application permissions. Set `DOMAIN_NAME`, `CERTBOT_EMAIL`, `YESOD_ADMIN_EMAIL`, `YESOD_ADMIN_PASSWORD`, `POSTGRES_PASSWORD`, `SIMPLETICKETS_APP_DB_PASSWORD` and `SIMPLETICKETS_DEPLOY_DB_PASSWORD`. Use a different random password for each account and keep the file private. The app reads its own database and administrator bootstrap settings on every start.
 2. Set the shell variables below to match the non-secret values in that file. Compose loads the remaining values from `.env`. Use a separate staging project, volumes and credentials for a rehearsal with `CERTBOT_STAGING=1`.
-3. Initialize the private upstream certificates once, obtain the public certificate and start the services.
+3. Start the empty database, provision roles once, and apply the reviewed SQL. Then initialize the private upstream certificates, obtain the public certificate and start the services. Stop on any failed command.
 
 ```bash
 export COMPOSE_PROJECT_NAME=simpletickets-prod-new
@@ -73,6 +73,9 @@ export DOMAIN_NAME=tickets.example.org CERTBOT_EMAIL=ops@example.org
 export CERTBOT_STAGING=0
 docker compose -f docker-compose.prod.yml config --quiet
 docker compose -f docker-compose.prod.yml build web nginx
+docker compose -f docker-compose.prod.yml up -d --wait db
+docker compose -f docker-compose.prod.yml -f docker-compose.deploy.yml run --rm --no-deps provision
+docker compose -f docker-compose.prod.yml -f docker-compose.deploy.yml run --rm --no-deps migrate
 scripts/init-upstream-pki.sh
 scripts/init-letsencrypt.sh
 docker compose -f docker-compose.prod.yml up -d
@@ -82,9 +85,18 @@ curl --fail --show-error "https://$DOMAIN_NAME/api/health"
 
 ### PostgreSQL schema and privileges
 
-Before starting the web service, production Compose waits for the one-shot `migrate` service to apply the reviewed, versioned SQL in [sql/migrations](sql/migrations). This service uses the PostgreSQL bootstrap credentials; the web service receives only the restricted `simpletickets_app` login. The app can read and write its data and read the schema version, but it cannot create or own schema objects or change the migration ledger. Production startup checks the schema version instead of running Persistent migrations or creating indexes. Development and disposable backend tests still use Persistent migrations.
+Routine production startup runs neither deployment command. The web process uses `simpletickets_app` with `YESOD_SCHEMA_MODE=verify`. It checks the ledger before seeding data and exits if the ledger is missing or unexpected. The login can read and write application data and read the ledger. It cannot create tables or edit the ledger. Development and disposable backend tests use Persistent migrations.
 
-For a known fresh installation, inspect migration results with `docker compose -f docker-compose.prod.yml logs migrate` before accepting traffic. Do not mark a migration as applied manually. These scripts do not support importing or upgrading the legacy database. For future schema changes, review the SQL, back up data, and rehearse the migration on a disposable database before using production.
+The deployment overlay runs short-lived `psql` clients on the private database network. Use `provision` only for initial setup or intentional password rotation. It uses the bootstrap login to configure the application and deployment roles. To rotate credentials, update the corresponding secrets, rerun `provision` and recreate web if its password changed. Keep deployment credentials out of the web environment.
+
+For each release, back up the database, review [the versioned SQL](sql/migrations) and rehearse on a disposable database. With the same Compose project and healthy database, run the following before replacing web.
+
+```bash
+docker compose -f docker-compose.prod.yml -f docker-compose.deploy.yml run --rm --no-deps migrate
+docker compose -f docker-compose.prod.yml up -d --wait
+```
+
+The `simpletickets_deploy` login assumes the non-login schema owner for a single transaction under an advisory lock. Reapplying the current release preserves data and credentials. If the command fails, stop the rollout and inspect the error. An existing unversioned database requires a separately reviewed migration plan. Never mark it as applied by hand. Run `python3 scripts/check_deploy.py` to test the commands on an isolated PostgreSQL instance.
 
 The edge proxy connects to an NGINX sidecar using mutual TLS. Only the sidecar can reach Yesod through the shared loopback interface on port 3000. Keep the CA key offline after provisioning. Rotate the internal client and server certificates **before 90 days**. Follow the [certificate procedures](docs/CIS.md) for the separate trust domains. Certbot renews the public certificate using the webroot. The proxy reloads every six hours.
 

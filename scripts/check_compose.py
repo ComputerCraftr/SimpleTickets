@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from check_deploy import DEPLOY, compose_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "tickets.example.test"
 CERTIFICATE = """
@@ -29,19 +31,11 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
     mode = "prod" if production else "dev"
     service = "nginx" if production else "assets"
     project = f"st-check-{mode}-{secrets.token_hex(6)}"
-    env = os.environ | {
+    env = compose_environment() | {
         "COMPOSE_PARALLEL_LIMIT": "1",
         "DOMAIN_NAME": DOMAIN,
-        "ADMIN_NETWORK": "192.0.2.0/24",
         "UPSTREAM_PKI_DIR": str(work / "pki"),
-        "YESOD_ADMIN_EMAIL": "admin@example.test",
-        "YESOD_ADMIN_PASSWORD": secrets.token_hex(24),
-        "POSTGRES_PASSWORD": secrets.token_hex(24),
-        "POSTGRES_USER": "simple_tickets",
-        "POSTGRES_DB": "simple_tickets",
-        "SIMPLETICKETS_APP_DB_PASSWORD": secrets.token_hex(24),
     }
-    env["PGPASSWORD"] = env["SIMPLETICKETS_APP_DB_PASSWORD"]
     port = "8443" if production else "8080"
     override = work / "ports.yml"
     ports = [f"127.0.0.1::{port}"]
@@ -160,7 +154,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
 
     def up() -> str:
         if production:
-            compose("build", "web", "nginx")
+            compose("build", "nginx")
         build = [] if production else ["--build"]
         compose("up", *build, "-d", "--wait", "--wait-timeout", "150")
         published = (
@@ -307,6 +301,21 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
 
     try:
         if production:
+            compose("up", "-d", "--wait", "db")
+            compose(*DEPLOY, "provision")
+            compose("build", "web")
+            missing = subprocess.run(
+                [*base, "run", "--rm", "--no-deps", "-T", "web"],
+                env=env,
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            assert missing.returncode != 0 and "Missing public.schema_migrations" in (
+                missing.stdout + missing.stderr
+            ), "Web must refuse a database without the reviewed migration"
+            compose(*DEPLOY, "migrate")
             subprocess.run(["scripts/init-upstream-pki.sh"], env=env, check=True)
             compose(
                 "run",
@@ -469,7 +478,7 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             )
             ticket = app_query(ticket_query)
             assert ticket.isdecimal(), "Browser ticket creation did not persist one row"
-            compose("run", "--rm", "--no-deps", "migrate")
+            compose(*DEPLOY, "migrate")
             compose("restart", "--timeout", "3", "web")
             compose("up", "-d", "--wait", "--wait-timeout", "150", "web")
             verify_production_db()

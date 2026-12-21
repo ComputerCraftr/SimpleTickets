@@ -1,0 +1,35 @@
+# Optional overlay for explicit, short-lived psql clients only.
+x-client: &client
+  profiles: [deploy]
+  image: postgres:19-alpine
+  user: postgres
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  networks: [backend]
+  volumes:
+    - ./config/postgres:/release/config/postgres:ro
+    - ./sql/migrations:/release/sql/migrations:ro
+
+x-connection: &connection
+  PGHOST: db
+  PGDATABASE: "${POSTGRES_DB:-simple_tickets}"
+
+services:
+  provision:
+    <<: *client
+    entrypoint: ["/bin/sh", "/release/config/postgres/provision.sh"]
+    environment:
+      <<: *connection
+      PGUSER: "${POSTGRES_USER:-simple_tickets}"
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}"
+      SIMPLETICKETS_APP_DB_PASSWORD: "${SIMPLETICKETS_APP_DB_PASSWORD:?Set SIMPLETICKETS_APP_DB_PASSWORD}"
+      SIMPLETICKETS_DEPLOY_DB_PASSWORD: "${SIMPLETICKETS_DEPLOY_DB_PASSWORD:?Set SIMPLETICKETS_DEPLOY_DB_PASSWORD}"
+
+  migrate:
+    <<: *client
+    entrypoint: ["psql", "-X", "-w", "-1", "-v", "ON_ERROR_STOP=1", "-f", "/release/config/postgres/migrate.sql"]
+    environment:
+      <<: *connection
+      PGUSER: simpletickets_deploy
+      PGPASSWORD: "${SIMPLETICKETS_DEPLOY_DB_PASSWORD:?Set SIMPLETICKETS_DEPLOY_DB_PASSWORD}"

@@ -80,10 +80,13 @@ docker build --target runtime --build-arg BUILD_MODE=dev -f Dockerfile -t simple
 scripts/check-runtime.sh simpletickets-dev
 docker build --target runtime --build-arg BUILD_MODE=prod -f Dockerfile -t simpletickets-prod .
 scripts/check-runtime.sh simpletickets-prod
+python3 scripts/check_deploy.py
 python3 scripts/check_compose.py
 ```
 
-The Compose test requires Docker Compose 2.24.4 or newer for port overrides, curl, and Google Chrome. Run it after `npm --prefix frontend ci` installs Playwright Core. It uses disposable Compose projects with random loopback ports, generated credentials and local test certificates. It runs the actual development and production builds serially, exercises sign-in and navigation in headless Chrome, replaces the frontend using a temporary source copy and verifies NGINX can still serve it when the test web service stops. In production mode it also checks the app login's PostgreSQL privileges, compares the applied schema with the Persistent model, and verifies a browser-created ticket survives a migration rerun and web restart. Cleanup removes only the test projects and their volumes and local images.
+The deployment check runs the explicit provisioning and migration clients against a disposable production database. It checks reruns, rejected schemas and restricted database privileges.
+
+The Compose test requires Docker Compose 2.24.4 or newer for port overrides, curl, and Google Chrome. Run it after `npm --prefix frontend ci` installs Playwright Core. It uses disposable Compose projects with random loopback ports, generated credentials and local test certificates. It runs the actual development and production builds serially, exercises sign-in and navigation in headless Chrome, replaces the frontend using a temporary source copy and verifies NGINX can still serve it when the test web service stops. In production mode it verifies web refuses to start before explicit migration, then checks the app login's PostgreSQL privileges, compares the applied schema with the Persistent model, and verifies a browser-created ticket survives a migration rerun and web restart. Cleanup removes only the test projects and their volumes and local images.
 
 The backend check builds with Stack, runs Hspec and yesod-test, then applies [the SQL index file](sql/postgres_indexes.sql) to the resulting schema with error handling enabled. Run it after changes to handlers, models, migrations, templates or deployment images.
 

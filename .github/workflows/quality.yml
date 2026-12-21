@@ -33,6 +33,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+      - name: Verify explicit PostgreSQL deployment and app privileges
+        run: python3 scripts/check_deploy.py
       - name: Verify unprivileged asset generation
         run: |
           docker build --target frontend-build -f Dockerfile -t simpletickets-assets .
