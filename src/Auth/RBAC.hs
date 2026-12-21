@@ -275,10 +275,12 @@ formatFullName u =
     let combined = T.strip (userFirstName u <> " " <> userLastName u)
      in if T.null combined then userEmail u else combined
 
+-- The runtime role may only read the view. Lock the base grant and match
+-- its end time too, so a concurrent revocation invalidates a waiting join.
 loadActiveMemberships :: UserId -> DB [Entity Membership]
 loadActiveMemberships uid =
     rawSql
-        "select ?? from current_membership as membership where membership.user_id=? order by membership.id for share of membership"
+        "select ?? from membership join current_membership cm on cm.id=membership.id and cm.revoked_at is not distinct from membership.revoked_at where membership.user_id=? order by membership.id for share of membership"
         [toPersistValue uid]
 
 -- Recheck the session inside the mutation transaction and hold its grants

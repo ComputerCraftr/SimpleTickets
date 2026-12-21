@@ -42,7 +42,7 @@ validateMember :: [Text] -> Text -> UserId -> ReaderT SqlBackend Handler ()
 validateMember allowed message uid = do
     codes <-
         rawSql
-            "select r.code from \"user\" u join current_membership cm on cm.user_id=u.id join membership m on m.id=cm.id join role r on r.id=m.role_id where u.id=? and u.is_active for share of u,m,r"
+            "select r.code from \"user\" u join current_membership cm on cm.user_id=u.id join membership m on m.id=cm.id and m.revoked_at is not distinct from cm.revoked_at join role r on r.id=m.role_id where u.id=? and u.is_active for share of u,m,r"
             [toPersistValue uid] ::
             DB [Single Text]
     unless (any (\(Single code) -> code `elem` allowed) codes) $ lift $ invalidArgs [message]
