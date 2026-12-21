@@ -22,10 +22,14 @@ import qualified Data.Text.Encoding as TE
 import Yesod.Core.Types (Logger)
 import qualified Yesod.Core.Unsafe as Unsafe
 
+avatarUploadLimit :: Word64
+avatarUploadLimit = 1048576
+
 data App = App
     { appSettings :: AppSettings
     , appConnPool :: ConnectionPool
     , appReportSlots :: IORef ([UserId], Bool)
+    , appAvatarBusy :: IORef Bool
     , appHttpManager :: Manager
     , appLogger :: Logger
     }
@@ -67,6 +71,9 @@ instance Yesod App where
 
     authRoute :: App -> Maybe (Route App)
     authRoute _ = Just $ AuthR LoginR
+
+    maximumContentLength _ (Just ApiAvatarR) = Just avatarUploadLimit
+    maximumContentLength _ _ = Just 2097152
 
     isAuthorized :: Route App -> Bool -> Handler AuthResult
     isAuthorized _ _ = return Authorized

@@ -28,3 +28,4 @@
 !frontend/compress.ts
 !config/nginx/encoding.js
 !frontend/asset-export.mts
+!frontend/avatar-worker.mts

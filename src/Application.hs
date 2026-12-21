@@ -77,6 +77,7 @@ import System.Log.FastLogger (
 
 import Handler.Api.Admin
 import Handler.Api.Auth
+import Handler.Api.Avatar
 import Handler.Api.Depreciation
 import Handler.Api.Inventory
 import Handler.Api.Meta
@@ -97,6 +98,7 @@ makeFoundationWith initialize appSettings = do
     schemaMode <- P.either (P.ioError . P.userError) pure $ parseSchemaMode schemaModeValue
     appHttpManager <- getGlobalManager
     appReportSlots <- newIORef ([], False)
+    appAvatarBusy <- newIORef False
     E.bracketOnError (newStdoutLoggerSet defaultBufSize) rmLoggerSet $ \logs -> do
         appLogger <- makeYesodLogger logs
         let mkFoundation appConnPool = App{..}

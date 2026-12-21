@@ -17,6 +17,9 @@
 /api/auth/me               ApiAuthMeR              GET
 /api/auth/impersonate/stop ApiAuthImpersonateStopR POST
 
+/api/avatar ApiAvatarR GET PATCH POST DELETE
+/api/avatar/image ApiAvatarImageR GET
+
 -- Authenticated Ticketing & Lookup APIs
 /api/meta                      ApiMetaR          GET
 /api/tickets                   ApiTicketsR       GET POST
