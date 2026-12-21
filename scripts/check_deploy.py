@@ -294,6 +294,132 @@ def main() -> None:
                 failure="avatar_content_check",
             )
         query("DELETE FROM avatar WHERE user_id=1", app=True, database=upgrade)
+        # A real version 3 installation must keep unknown historic provenance.
+        v3 = "simpletickets_v3"
+        query(f"CREATE DATABASE {v3}")
+        query(
+            "GRANT USAGE, CREATE ON SCHEMA public TO simpletickets_schema_owner",
+            database=v3,
+        )
+        query("GRANT USAGE ON SCHEMA public TO simpletickets_app", database=v3)
+        compose(
+            "-f",
+            "docker-compose.deploy.yml",
+            "run",
+            "--rm",
+            "--no-deps",
+            "-T",
+            "-e",
+            f"PGDATABASE={v3}",
+            "--entrypoint",
+            "psql",
+            "migrate",
+            "-X",
+            "-w",
+            "-1",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-c",
+            "SET ROLE simpletickets_schema_owner",
+            "-f",
+            "/release/sql/migrations/001_baseline.sql",
+            "-v",
+            "upgrade_legacy=true",
+            "-f",
+            "/release/sql/migrations/002_inventory.sql",
+            "-v",
+            "fresh_install=false",
+            "-f",
+            "/release/sql/migrations/003_avatar.sql",
+        )
+        query(
+            "insert into role(code,name) values ('customer','Customer')",
+            app=True,
+            database=v3,
+        )
+        query(
+            "insert into \"user\"(ident,email,first_name,last_name) values ('legacy','legacy@example.test','Legacy','User')",
+            app=True,
+            database=v3,
+        )
+        query(
+            "insert into membership(user_id,role_id) values (1,1)",
+            app=True,
+            database=v3,
+        )
+        query("insert into ticket(subject) values ('legacy')", app=True, database=v3)
+        query(
+            "insert into ticket_thread(ticket_id,body,created_by_user_id,author_role,created_at) values (1,'legacy',1,1,'2021-01-01 UTC')",
+            app=True,
+            database=v3,
+        )
+        query("insert into company(name) values ('Legacy')", app=True, database=v3)
+        query(
+            "insert into site_location(company_id,code,name,is_active) values (1,'LEG','Legacy',true)",
+            app=True,
+            database=v3,
+        )
+        query(
+            "insert into asset_category(company_id,name,life,residual) values (1,'Legacy',365,0)",
+            app=True,
+            database=v3,
+        )
+        query(
+            "insert into asset(company_id,tag,name,group_ref,site,created) values (1,'LEG','Legacy',1,1,'2021-01-01 UTC')",
+            app=True,
+            database=v3,
+        )
+        query(
+            "insert into asset_event(asset_id,actor,recorded,effective,kind,note,site) values (1,1,'2021-01-01 UTC','2021-01-01','register','legacy',1)",
+            app=True,
+            database=v3,
+        )
+        compose(*DEPLOY[:-1], "-e", f"PGDATABASE={v3}", "migrate")
+        assert (
+            query(
+                "select author_role=1 and author_membership is null and created_at='2021-01-01 UTC'::timestamptz from ticket_thread",
+                app=True,
+                database=v3,
+            )
+            == "t"
+        )
+        assert (
+            query(
+                "select actor_membership is null and recorded='2021-01-01 UTC'::timestamptz from asset_event",
+                app=True,
+                database=v3,
+            )
+            == "t"
+        )
+        assert query("select imported from membership", app=True, database=v3) == "t"
+        query(
+            "update membership set revoked_at=clock_timestamp() where id=1",
+            app=True,
+            database=v3,
+        )
+        assert (
+            query(
+                "select count(*) from current_membership where user_id=1",
+                app=True,
+                database=v3,
+            )
+            == "0"
+        )
+        query(
+            "update membership set role_id=2 where id=1",
+            app=True,
+            database=v3,
+            failure="membership history is immutable",
+        )
+        query(
+            "insert into membership(user_id,role_id,granted_at,revoked_at,imported) select 1,1,now()+n*interval '2 seconds',now()+(n*2+1)*interval '1 second',false from generate_series(1,1000) n",
+            database=v3,
+        )
+        plan = query(
+            "analyze membership; explain analyze select * from current_membership where user_id=1",
+            database=v3,
+        )
+        assert "Execution Time" in plan
         # Test a populated version 2 upgrade with a legacy URL.
         v2 = "simpletickets_v2"
         query(f"CREATE DATABASE {v2}")
