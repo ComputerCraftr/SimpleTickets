@@ -1,7 +1,4 @@
 import * as fs from "node:fs";
-import Excel from "exceljs";
-import { jsPDF } from "jspdf";
-import { autoTable } from "jspdf-autotable";
 
 type Cell = string | number | null;
 const [format, input, output] = process.argv.slice(2);
@@ -73,6 +70,7 @@ async function main() {
             stream.end(resolve);
         });
     } else if (format === "xlsx") {
+        const { default: Excel } = await import("exceljs");
         const workbook = new Excel.stream.xlsx.WorkbookWriter({
             filename: output!,
             useSharedStrings: false,
@@ -86,6 +84,8 @@ async function main() {
         sheet.commit();
         await workbook.commit();
     } else {
+        const { jsPDF } = await import("jspdf");
+        const { autoTable } = await import("jspdf-autotable");
         const pdf = new jsPDF({ orientation: "landscape", format: "a3", compress: false });
         autoTable(pdf, {
             head: [rows[0]!],
