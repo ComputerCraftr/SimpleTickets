@@ -175,7 +175,6 @@ createUserWithRole email givenName familyName seedRoleCode mCompanyId siteLinks 
                 , userJobTitle = Nothing
                 , userPhone = Nothing
                 , userMobile = Nothing
-                , userAvatarUrl = Nothing
                 , userPassword = Just passHash
                 , userCompanyId = toSqlKey <$> mCompanyId
                 , userAddressId = Nothing

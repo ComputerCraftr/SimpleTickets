@@ -205,7 +205,6 @@ postApiTicketsR = do
                                                                 , userJobTitle = Nothing
                                                                 , userPhone = Nothing
                                                                 , userMobile = Nothing
-                                                                , userAvatarUrl = Nothing
                                                                 , userPassword = Nothing
                                                                 , userCompanyId = toSqlKey <$> ctrCompanyId req
                                                                 , userAddressId = Nothing

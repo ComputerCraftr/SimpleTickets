@@ -452,7 +452,6 @@ postApiAdminUsersR = do
                                     , userJobTitle = nonEmptyTrim (curJobTitle req)
                                     , userPhone = nonEmptyTrim (curPhone req)
                                     , userMobile = Nothing
-                                    , userAvatarUrl = Nothing
                                     , userPassword = Just passHash
                                     , userCompanyId = toSqlKey <$> curCompanyId req
                                     , userAddressId = Nothing

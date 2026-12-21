@@ -198,6 +198,25 @@ def main() -> None:
             )
             == "2"
         )
+        # The legacy URL was discarded and no avatar was activated during upgrade.
+        assert query("SELECT count(*) FROM avatar", app=True, database=upgrade) == "0"
+        query(
+            "INSERT INTO avatar(user_id,preset,updated_at) VALUES (1,'sun',now())",
+            app=True,
+            database=upgrade,
+        )
+        query(
+            "UPDATE avatar SET preset='moon' WHERE user_id=1",
+            app=True,
+            database=upgrade,
+        )
+        query(
+            "INSERT INTO avatar(user_id,updated_at) VALUES (1,now())",
+            app=True,
+            database=upgrade,
+            failure="ERROR:",
+        )
+        query("DELETE FROM avatar WHERE user_id=1", app=True, database=upgrade)
         # Compare actual catalog definitions and application grants across paths.
         catalogs = (
             "SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema='public' ORDER BY 1,2",
@@ -224,13 +243,13 @@ def main() -> None:
         )
         assert (
             query("SELECT version FROM schema_migrations ORDER BY version", app=True)
-            == "1\n2"
+            == "1\n2\n3"
         )
         for statement in (
             "CREATE TABLE forbidden(id integer)",
             "CREATE TEMP TABLE forbidden(id integer)",
             "ALTER TABLE ticket ADD COLUMN forbidden integer",
-            "UPDATE schema_migrations SET version=3 WHERE version=2",
+            "UPDATE schema_migrations SET version=4 WHERE version=3",
             "ALTER TABLE schema_migrations ADD COLUMN forbidden integer",
             "DELETE FROM asset_event",
             "UPDATE asset_snapshot SET cost=0",
@@ -238,13 +257,13 @@ def main() -> None:
             "SET ROLE simpletickets_deploy",
         ):
             query(statement, app=True, failure="ERROR:")
-        query("UPDATE schema_migrations SET version=3 WHERE version=2")
+        query("UPDATE schema_migrations SET version=4 WHERE version=3")
         compose(
             *DEPLOY, "migrate", failure="Unexpected SimpleTickets migration version"
         )
         assert (
             query("SELECT version FROM schema_migrations ORDER BY version", app=True)
-            == "1\n3"
+            == "1\n2\n4"
         )
         print(
             "Explicit provisioning, migrations, rerun and restricted-role checks passed"

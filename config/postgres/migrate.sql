@@ -14,3 +14,8 @@ select not :'fresh_install'::boolean as upgrade_legacy,
 \if :install_inventory
     \ir ../../sql/migrations/002_inventory.sql
 \endif
+
+select not exists (select from schema_migrations where version = 3) as install_avatar \gset
+\if :install_avatar
+    \ir ../../sql/migrations/003_avatar.sql
+\endif

@@ -128,7 +128,6 @@ postApiAuthSignupR = do
                                     , userJobTitle = nonEmptyTrim (srJobTitle req)
                                     , userPhone = nonEmptyTrim (srPhone req)
                                     , userMobile = Nothing
-                                    , userAvatarUrl = Nothing
                                     , userPassword = Just passHash
                                     , userCompanyId = resolvedCompanyId
                                     , userAddressId = Nothing

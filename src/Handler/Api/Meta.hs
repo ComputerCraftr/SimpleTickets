@@ -231,7 +231,6 @@ postApiCustomersR = do
                                     , userJobTitle = nonEmptyTrim (ccurJobTitle req)
                                     , userPhone = nonEmptyTrim (ccurPhone req)
                                     , userMobile = Nothing
-                                    , userAvatarUrl = Nothing
                                     , userPassword = Nothing
                                     , userCompanyId = toSqlKey <$> ccurCompanyId req
                                     , userAddressId = Nothing

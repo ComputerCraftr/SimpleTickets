@@ -213,7 +213,6 @@ seedBootstrapAdmin roleMap companyId hqSiteId =
                                 , userJobTitle = Just "System Administrator"
                                 , userPhone = Nothing
                                 , userMobile = Nothing
-                                , userAvatarUrl = Nothing
                                 , userPassword = Just hashed
                                 , userCompanyId = Just companyId
                                 , userAddressId = Nothing

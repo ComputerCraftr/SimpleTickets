@@ -69,7 +69,6 @@ User json
     jobTitle Text Maybe
     phone Text Maybe
     mobile Text Maybe
-    avatarUrl Text Maybe
     password Text Maybe
     companyId CompanyId Maybe
     addressId AddressId Maybe
@@ -79,6 +78,14 @@ User json
     UniqueUser ident
     UniqueUserEmail email
     deriving Typeable Show Eq
+
+Avatar
+    userId UserId
+    preset Text Maybe
+    image ByteString Maybe
+    updatedAt UTCTime
+    UniqueAvatar userId
+    deriving Show Eq
 
 UserSiteLocation json
     userId UserId
