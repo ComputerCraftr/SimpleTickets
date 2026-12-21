@@ -220,7 +220,8 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
             if production
             else []
         )
-        data = subprocess.check_output(
+        body = work / "body"
+        subprocess.run(
             [
                 "curl",
                 "--noproxy",
@@ -237,10 +238,15 @@ def exercise(work: Path, production: bool) -> tuple[set[str], set[str]]:
                 *(["-H", f"Accept-Encoding: {accept}"] if accept else []),
                 "-D",
                 str(header),
+                "-o",
+                str(body),
                 origin + path,
-            ]
+            ],
+            check=True,
         )
-        headers = header.read_text().lower()
+        # curl records every attempt in the header dump, including retried 502s.
+        headers = header.read_text().rstrip().rsplit("\n\n", 1)[-1].lower()
+        data = body.read_bytes()
         assert headers.splitlines()[0].split()[1] == str(status), (
             path,
             headers.splitlines()[0],

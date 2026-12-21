@@ -44,23 +44,26 @@ try {
     assert.equal(response.status(), 200);
     assert(response.request().headers()["x-xsrf-token"]);
     await page.waitForURL("**/tickets");
-    if (origin.protocol === "https:") {
-        const status = await page.evaluate(async () => {
-            const cookie = document.cookie
-                .split("; ")
-                .find((value) => value.startsWith("XSRF-TOKEN="));
-            if (!cookie) throw new Error("Missing browser CSRF cookie");
-            const result = await fetch("/api/tickets", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-XSRF-Token": decodeURIComponent(cookie.slice("XSRF-TOKEN=".length)),
-                },
-                body: JSON.stringify({ subject: "Disposable Compose verification ticket" }),
-            });
-            return result.status;
-        });
-        assert.equal(status, 201);
+    if (process.env.SIMPLETICKETS_SCALE_TEST !== "1") {
+        await page.getByRole("button", { name: "New Ticket", exact: true }).click();
+        await page.locator("#createSubject").fill("Disposable Compose verification ticket");
+        for (const id of ["createSite", "createInbox", "createPriority", "createType"]) {
+            await page.locator("#" + id).selectOption({ index: 1 });
+        }
+        const created = page.waitForResponse(
+            (r) => r.request().method() === "POST" && r.url().endsWith("/api/tickets"),
+        );
+        await page.getByRole("button", { name: "Create Ticket" }).click();
+        assert.equal((await created).status(), 201);
+        await page.locator("#editTicketPriority").selectOption({ index: 1 });
+        await page.locator("#editTicketStatus").selectOption({ index: 0 });
+        await page.getByRole("button", { name: "Save Changes" }).click();
+        await page.getByText("Ticket details updated.").first().waitFor();
+        await page.locator("#replyType").selectOption("Message");
+        await page.locator("#replyStatus").selectOption("");
+        await page.locator("#replyBody").fill("Disposable ticket response");
+        await page.getByRole("button", { name: "Post Response" }).click();
+        await page.getByText("Response added.").first().waitFor();
     }
     await page.getByRole("link", { name: "Statistics Calendar" }).click();
     await page.waitForURL("**/calendar");
@@ -260,6 +263,20 @@ try {
         await click("Run report");
         await page.getByText(/3,640/).first().waitFor();
         await verifyDownloads(["LT-0001"], ["USD"], 10, 3640);
+        await page.getByLabel("Period").selectOption("Custom");
+        await page.getByLabel("Through").fill("2025-01-01");
+        for (const [from, status] of [
+            ["2023-01-01", 200],
+            ["2022-12-31", 400],
+        ] as const) {
+            await page.getByLabel("From", { exact: true }).fill(from);
+            const report = page.waitForResponse((r) =>
+                r.url().includes("/api/reports/depreciation"),
+            );
+            await click("Run report");
+            assert.equal((await report).status(), status);
+        }
+        await page.getByRole("alert").filter({ hasText: "731 days" }).waitFor();
         const denied = await page.evaluate(async () => {
             const result = await fetch("/api/auth/logout", { method: "POST" });
             return result.status;
