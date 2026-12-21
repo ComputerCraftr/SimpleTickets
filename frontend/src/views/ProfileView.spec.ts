@@ -36,6 +36,18 @@ describe("private profile avatar", () => {
         expect(wrapper.get('[aria-label="Current avatar"]').text()).toBe("A");
         wrapper.unmount();
     });
+    it("clears an uploaded preview on image failure and account changes", async () => {
+        request.mockResolvedValueOnce({ preset: null, uploaded: true });
+        const wrapper = mount(ProfileView);
+        await flushPromises();
+        await wrapper.get("img").trigger("error");
+        expect(wrapper.get('[aria-label="Current avatar"]').text()).toBe("A");
+        useAuth().session.value = { authenticated: true, user: { id: 2, name: "Bob" } };
+        await flushPromises();
+        expect(wrapper.get('[aria-label="Current avatar"]').text()).toBe("B");
+        expect(request).toHaveBeenCalledTimes(2);
+        wrapper.unmount();
+    });
     it("does not load avatar settings during impersonation", async () => {
         useAuth().session.value = { authenticated: true, impersonating: true };
         const wrapper = mount(ProfileView);

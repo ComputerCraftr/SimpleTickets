@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { ref, watch } from "vue";
 import { z } from "zod";
 import { requestJson } from "../services/api";
 import AvatarArt from "../components/AvatarArt.vue";
@@ -11,10 +11,13 @@ const presets = [
     { id: "leaf", name: "Leaf" },
     { id: "wave", name: "Wave" },
 ] as const;
-const avatarSchema = z.object({
-    preset: z.enum(["sun", "moon", "leaf", "wave"]).nullable(),
-    uploaded: z.boolean(),
-});
+const avatarSchema = z.discriminatedUnion("uploaded", [
+    z.object({
+        preset: z.enum(["sun", "moon", "leaf", "wave"]).nullable(),
+        uploaded: z.literal(false),
+    }),
+    z.object({ preset: z.null(), uploaded: z.literal(true) }),
+]);
 const avatar = ref<z.infer<typeof avatarSchema>>({ preset: null, uploaded: false });
 const { session } = useAuth();
 const error = ref("");
@@ -22,19 +25,26 @@ const message = ref("");
 const busy = ref(false);
 const imageError = ref(false);
 const revision = ref(0);
+let controller: AbortController | undefined;
 async function change(init?: RequestInit) {
+    controller?.abort();
+    controller = new AbortController();
+    const { signal } = controller;
     busy.value = true;
     error.value = "";
     message.value = "";
     try {
-        avatar.value = await requestJson("/api/avatar", init, avatarSchema);
+        const result = await requestJson("/api/avatar", { ...init, signal }, avatarSchema);
+        if (signal.aborted) return;
+        avatar.value = result;
         imageError.value = false;
         revision.value++;
         if (init) message.value = "Avatar updated.";
     } catch (e) {
+        if (signal.aborted) return;
         error.value = e instanceof Error ? e.message : "Unable to update avatar.";
     } finally {
-        busy.value = false;
+        if (!signal.aborted) busy.value = false;
     }
 }
 function upload(event: Event) {
@@ -48,9 +58,20 @@ function upload(event: Event) {
     }
     void change({ method: "POST", headers: { "Content-Type": file.type }, body: file });
 }
-onMounted(() => {
-    if (!session.value.impersonating) void change();
-});
+watch(
+    () =>
+        session.value.authenticated && !session.value.impersonating
+            ? (session.value.user?.id ?? session.value.user?.email)
+            : undefined,
+    (owner, _, cleanup) => {
+        avatar.value = { preset: null, uploaded: false };
+        message.value = "";
+        error.value = "";
+        cleanup(() => controller?.abort());
+        if (owner !== undefined) void change();
+    },
+    { immediate: true },
+);
 </script>
 
 <template>
@@ -59,7 +80,7 @@ onMounted(() => {
         <p v-if="session.impersonating" role="alert">
             Avatar settings are unavailable during impersonation.
         </p>
-        <template v-else>
+        <template v-else-if="session.authenticated">
             <p>Your avatar is private to your account.</p>
             <div
                 class="my-4 flex h-24 w-24 items-center justify-center rounded-full bg-brand-700 text-4xl text-white"
