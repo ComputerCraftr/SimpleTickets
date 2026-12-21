@@ -1,11 +1,18 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount } from "vue";
 import { requestJson } from "../services/api";
-import { today, money, type Options } from "../services/inventory";
+import { today, money } from "../services/inventory";
+import {
+    type Options,
+    dimensions,
+    type Dimension,
+    reportPage,
+    reportPageSize,
+    type Summary,
+    type ReportRow,
+} from "../services/inventoryContracts";
 defineProps<{ options: Options; canExport: boolean }>();
 defineEmits<{ open: [id: number] }>();
-const dimensions = ["company", "site", "category", "user", "id"] as const;
-type Dimension = (typeof dimensions)[number];
 const columns = [
     "cost",
     "opening",
@@ -24,24 +31,6 @@ const titles = [
     "Closing value",
     "Residual value",
 ];
-type Figures = Record<(typeof columns)[number], number | null>;
-type Row = Record<Dimension, number> & {
-    groupName: string;
-    tag: string;
-    name: string;
-    currency: string;
-    original: Figures;
-    updated: Figures;
-    difference: number;
-    pending: number | boolean;
-    originalPending: number | boolean;
-    count: number;
-    history: boolean;
-    late: string[];
-    start: string;
-    end: string;
-};
-type Result = { snapshot: string; total: number; items: Row[] };
 const end = ref(today()),
     start = ref(end.value.slice(0, 7) + "-01"),
     period = ref("Month");
@@ -51,7 +40,7 @@ const query = ref(""),
     snapshot = ref(""),
     total = ref(0),
     page = ref(0),
-    rows = ref<Row[]>([]);
+    rows = ref<ReportRow[]>([]);
 const detail = ref<{ id: number; currency: string; name: string }>(),
     error = ref(""),
     loading = ref(false);
@@ -97,9 +86,13 @@ async function load(reset = false) {
     error.value = "";
     loading.value = true;
     try {
-        const result = await requestJson<Result>("/api/reports/depreciation?" + parameters(), {
-            signal: controller.signal,
-        });
+        const result = await requestJson(
+            "/api/reports/depreciation?" + parameters(),
+            {
+                signal: controller.signal,
+            },
+            reportPage(group.value, !!detail.value),
+        );
         if (current !== generation) return;
         snapshot.value = result.snapshot;
         rows.value = result.items;
@@ -123,8 +116,10 @@ function invalidate() {
 }
 watch([start, end, period, group, filters, query], invalidate, { deep: true });
 onBeforeUnmount(invalidate);
-function select(row: Row) {
-    detail.value = { id: row[group.value], currency: row.currency || "", name: row.groupName };
+function select(row: Summary) {
+    const id = row[group.value];
+    if (id === undefined) return;
+    detail.value = { id, currency: row.currency || "", name: row.groupName };
     page.value = 0;
     void load();
 }
@@ -197,7 +192,7 @@ function download(format: string) {
                         <template v-for="(row, index) in rows" :key="index"
                             ><tr v-for="version in ['original', 'updated'] as const" :key="version">
                                 <td>
-                                    <button v-if="!detail" @click="select(row)">
+                                    <button v-if="'groupName' in row" @click="select(row)">
                                         {{ row.groupName }} ·
                                         {{ row.currency || "Currency pending" }}
                                     </button>
@@ -224,7 +219,7 @@ function download(format: string) {
                                     {{ version === "updated" ? row.pending : row.originalPending }}
                                 </td>
                             </tr>
-                            <tr v-if="detail && row.late?.length">
+                            <tr v-if="'late' in row && row.late.length">
                                 <td colspan="11">Late entries · {{ row.late.join(", ") }}</td>
                             </tr></template
                         >
@@ -233,7 +228,9 @@ function download(format: string) {
             </div>
             <button :disabled="page === 0 || loading" @click="next(-1)">Previous</button
             ><span> Page {{ page + 1 }} </span
-            ><button :disabled="(page + 1) * 20 >= total || loading" @click="next(1)">Next</button>
+            ><button :disabled="(page + 1) * reportPageSize >= total || loading" @click="next(1)">
+                Next
+            </button>
         </template>
     </section>
 </template>

@@ -2,16 +2,19 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useAuth } from "../composables/useAuth";
 import { requestJson } from "../services/api";
+import { assets, save, today, money, currencyScale } from "../services/inventory";
 import {
-    assets,
-    save,
-    today,
-    money,
-    currencyScale,
+    optionsSchema,
+    assetSchema,
+    historySchema,
+    assetSaved,
+    settingsSaved,
+    bulkResult,
+    type Preview,
     type Options,
     type Asset,
     type History,
-} from "../services/inventory";
+} from "../services/inventoryContracts";
 import DepreciationReport from "../components/DepreciationReport.vue";
 const { session } = useAuth();
 const has = (p: string) => session.value.permissions?.includes("inventory." + p);
@@ -57,9 +60,13 @@ async function lookup() {
         if (value.trim()) params.set(key, value.trim());
     }
     try {
-        const data = await requestJson<Options>("/api/inventory?" + params, {
-            signal: controller.signal,
-        });
+        const data = await requestJson(
+            "/api/inventory?" + params,
+            {
+                signal: controller.signal,
+            },
+            optionsSchema,
+        );
         if (generation !== lookupGeneration) return;
         options.value = data;
         company.value ??= data.companies[0]?.id;
@@ -102,7 +109,7 @@ const date = ref(today()),
     life = ref<number>(),
     residual = ref<number>();
 const ids = ref(""),
-    preview = ref<{ id: number; before: number; after: number; skip: boolean }[]>([]);
+    preview = ref<Preview>([]);
 const unit = computed(() => currencyScale(current.value?.currency));
 const minor = (n?: number) => (typeof n === "number" ? Math.round(n * unit.value) : undefined);
 const terms = () => ({ life: life.value || undefined, residual: minor(residual.value) });
@@ -173,9 +180,9 @@ function switchTab(t: string) {
     attempt(search);
 }
 async function open(id: number) {
-    const asset = await requestJson<Asset>("/api/assets/" + id);
+    const asset = await requestJson("/api/assets/" + id, undefined, assetSchema);
     const log = asset.actions.includes("view")
-        ? await requestJson<History>("/api/assets/" + id + "/history")
+        ? await requestJson("/api/assets/" + id + "/history", undefined, historySchema)
         : undefined;
     reset();
     company.value = asset.company;
@@ -201,6 +208,7 @@ function change(action: string) {
                 amount: minor(amount.value),
                 ...terms(),
             },
+            assetSaved,
             "PATCH",
         );
         reset();
@@ -211,7 +219,7 @@ function change(action: string) {
 }
 function settings(action: string) {
     attempt(async () => {
-        const data = await save<{ preview: typeof preview.value }>("/api/inventory", {
+        const payload = {
             company: company.value,
             action,
             category: category.value,
@@ -224,10 +232,15 @@ function settings(action: string) {
                 .filter((x) => x.trim())
                 .map(Number),
             preview: preview.value,
-        });
-        if (action === "preview") {
-            preview.value = data.preview;
-            return;
+        };
+        if (action === "preview" || action === "bulk") {
+            const data = await save("/api/inventory", payload, bulkResult);
+            if (action === "preview") {
+                preview.value = data.preview;
+                return;
+            }
+        } else {
+            await save("/api/inventory", payload, settingsSaved);
         }
         await refresh();
         preview.value = [];
@@ -236,13 +249,17 @@ function settings(action: string) {
 }
 function add() {
     attempt(async () => {
-        const { id } = await save<{ id: number }>("/api/assets", {
-            site: dest.value,
-            name: name.value,
-            category: category.value,
-            tag: tag.value,
-            user: uid.value,
-        });
+        const { id } = await save(
+            "/api/assets",
+            {
+                site: dest.value,
+                name: name.value,
+                category: category.value,
+                tag: tag.value,
+                user: uid.value,
+            },
+            assetSaved,
+        );
         tab.value = "Register";
         await search();
         await open(id);
