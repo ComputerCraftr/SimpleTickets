@@ -3,17 +3,11 @@
 
 module Handler.Api.AssetExports (Cell (..), sendExport) where
 
-import qualified Control.Exception as E
 import qualified Data.Aeson as A
-import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as BL
 import Handler.Api.ReportPolicy (exportWorkerHeapMiB, maxExportBytes, maxExportSeconds)
-import Import hiding (Number, path)
-import qualified System.Directory as D
-import qualified System.Exit as Exit
-import qualified System.IO as IO
-import qualified System.Process as P
-import qualified System.Timeout as Timeout
+import Handler.Api.Worker (Worker (..), runWorker)
+import Import hiding (Number)
 
 data Cell = Label Text | Number Int64 | Count Int | Blank
 
@@ -31,35 +25,14 @@ sendExport format _ rows = do
             "pdf" -> Just "application/pdf"
             _ -> Nothing
     contentType <- maybe (invalidArgs ["Unsupported export format"]) pure mime
-    result <- liftIO $ do
-        tmp <- D.getTemporaryDirectory
-        E.bracket
-            (IO.openBinaryTempFile tmp "st-export-input")
-            (\(path, h) -> IO.hClose h `E.catch` ignore >> D.removeFile path `E.catch` ignore)
-            $ \(input, h) ->
-                E.bracket
-                    (IO.openBinaryTempFile tmp "st-export-output")
-                    (\(path, out) -> IO.hClose out `E.catch` ignore >> D.removeFile path `E.catch` ignore)
-                    $ \(output, out) -> do
-                        BL.hPut h (A.encode rows)
-                        IO.hClose h
-                        IO.hClose out
-                        done <-
-                            Timeout.timeout (maxExportSeconds * 1000000)
-                                $ P.readProcessWithExitCode
-                                    "node"
-                                    [ "--max-old-space-size=" <> show exportWorkerHeapMiB
-                                    , "/app/frontend/asset-export.mts"
-                                    , unpack format
-                                    , input
-                                    , output
-                                    ]
-                                    ""
-                        case done of
-                            Just (Exit.ExitSuccess, _, _) -> do
-                                size <- D.getFileSize output
-                                if size > maxExportBytes then pure Nothing else Just <$> BS.readFile output
-                            _ -> pure Nothing
+    let renderer =
+            Worker
+                { workerScript = "/app/frontend/asset-export.mts"
+                , workerHeapMiB = exportWorkerHeapMiB
+                , workerSeconds = maxExportSeconds
+                , workerOutputBytes = maxExportBytes
+                }
+    result <- liftIO $ runWorker renderer [unpack format] (\h -> BL.hPut h (A.encode rows))
     case result of
         Nothing ->
             sendStatusJSON status413
@@ -67,6 +40,3 @@ sendExport format _ rows = do
         Just bytes -> do
             addHeader "Content-Disposition" ("attachment; filename=depreciation." <> format)
             sendResponse (TypedContent contentType (toContent bytes))
-  where
-    ignore :: E.IOException -> IO ()
-    ignore _ = pure ()

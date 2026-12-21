@@ -9,13 +9,9 @@ import Data.Aeson (withObject)
 import Data.Aeson.Types (parseMaybe)
 import qualified Data.ByteString as BS
 import Database.Persist.Sql (Single (..), rawSql)
+import Handler.Api.Worker (Worker (..), runWorker)
 import Import
 import qualified Network.Wai as Wai
-import qualified System.Directory as D
-import qualified System.Exit as Exit
-import qualified System.IO as IO
-import qualified System.Process as P
-import qualified System.Timeout as Timeout
 
 badAvatar :: Text -> Handler a
 badAvatar msg = sendStatusJSON status400 $ object ["errors" .= [msg]]
@@ -69,7 +65,6 @@ getApiAvatarImageR = do
     uid <- owner
     record <- runDB $ getBy (UniqueAvatar uid)
     bytes <- maybe notFound pure (record >>= avatarImage . entityVal)
-    addHeader "Cache-Control" "private, no-store"
     addHeader "X-Content-Type-Options" "nosniff"
     pure $ TypedContent "image/png" (toContent bytes)
 
@@ -99,32 +94,13 @@ postApiAvatarR = do
                     jpeg = BS.take 3 bytes == BS.pack [255, 216, 255]
                 unless ((contentType == Just "image/png" && png) || (contentType == Just "image/jpeg" && jpeg))
                     $ badAvatar "Image type does not match its contents"
-                result <- liftIO $ do
-                    tmp <- D.getTemporaryDirectory
-                    E.bracket
-                        (IO.openBinaryTempFile tmp "st-avatar-input")
-                        (\(p, h) -> IO.hClose h `E.catch` ignore >> D.removeFile p `E.catch` ignore)
-                        $ \(input, h) ->
-                            E.bracket
-                                (IO.openBinaryTempFile tmp "st-avatar-output")
-                                (\(p, h') -> IO.hClose h' `E.catch` ignore >> D.removeFile p `E.catch` ignore)
-                                $ \(output, h') -> do
-                                    BS.hPut h bytes
-                                    IO.hClose h
-                                    IO.hClose h'
-                                    result' <-
-                                        Timeout.timeout 10000000
-                                            $ P.readProcessWithExitCode
-                                                "node"
-                                                ["--max-old-space-size=128", "/app/frontend/avatar-worker.mts", input, output]
-                                                ""
-                                    case result' of
-                                        Just (Exit.ExitSuccess, _, _) -> do
-                                            size <- D.getFileSize output
-                                            if size > 262144 then pure Nothing else Just <$> BS.readFile output
-                                        _ -> pure Nothing
+                let processor =
+                        Worker
+                            { workerScript = "/app/frontend/avatar-worker.mts"
+                            , workerHeapMiB = 128
+                            , workerSeconds = 10
+                            , workerOutputBytes = 256 * 1024
+                            }
+                result <- liftIO $ runWorker processor [] (\h -> BS.hPut h bytes)
                 image <- maybe (badAvatar "Unable to process avatar image") pure result
                 saveAvatar uid Nothing (Just image)
-  where
-    ignore :: E.IOException -> IO ()
-    ignore _ = pure ()
